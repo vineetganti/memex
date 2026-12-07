@@ -9,6 +9,7 @@ import threading
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
+import numpy as np
 import psycopg
 
 from memex.schemas import Grade
@@ -16,6 +17,7 @@ from memex.schemas import Grade
 ARTICLE_SELECT = ("url_key, doc_id, source_id, url, host, title, published_at, graded_at, domain, topics, category, type, quality,"
                   " confidence, is_promotional, breakthrough, open_source, highlight_note, summary, why, unverified_numbers, state,"
                   " reason, via")
+VECTORS = ("title_vec", "embedding")
 
 
 def connect(url: str) -> psycopg.Connection:
@@ -25,6 +27,12 @@ def connect(url: str) -> psycopg.Connection:
 
 def _iso(value: datetime | None) -> str | None:
     return value.isoformat() if value else None
+
+
+def _floats(vector: np.ndarray | None) -> list[float] | None:
+    """A vector as a list of numbers, sent as real[]; the assignment to a vector(384) column converts it (and checks
+    its length)."""
+    return None if vector is None else np.asarray(vector, dtype=np.float32).tolist()
 
 
 class PgStore:
@@ -74,9 +82,10 @@ class PgStore:
                    " title = excluded.title, outcome = excluded.outcome", (url_key, source_id, url, title, outcome))
 
     def save_article(self, *, url_key: str, grade: Grade, published: str | None, unverified: list[str], state: str,
-                     reason: str | None, via: str) -> None:
+                     reason: str | None, via: str, title_vec: np.ndarray | None = None,
+                     embedding: np.ndarray | None = None) -> None:
         """One graded article: state 'admitted' (in the pool) or 'rejected' (reason says why). via says how it was found.
-        A later grade of the same URL replaces the earlier one."""
+        A later grade of the same URL replaces the earlier one, keeping the vectors it does not bring."""
         row = {"url_key": url_key, "doc_id": grade.doc_id, "source_id": grade.source, "url": grade.url,
                "host": urlsplit(grade.url).netloc, "title": grade.title,
                "published_at": datetime.fromisoformat(published) if published else None,
@@ -84,10 +93,14 @@ class PgStore:
                "category": grade.category, "type": grade.type, "quality": grade.quality, "confidence": grade.confidence,
                "is_promotional": grade.is_promotional, "breakthrough": grade.breakthrough, "open_source": grade.open_source,
                "highlight_note": grade.highlight_note, "summary": grade.summary_2_lines, "why": grade.why_it_matters,
-               "unverified_numbers": list(unverified), "state": state, "reason": reason, "via": via}
+               "unverified_numbers": list(unverified), "state": state, "reason": reason, "via": via,
+               "title_vec": _floats(title_vec), "embedding": _floats(embedding)}
         cols = list(row)
-        self._exec(f"insert into articles ({', '.join(cols)}) values ({', '.join(['%s'] * len(cols))}) on conflict (url_key)"
-                   f" do update set {', '.join(f'{c} = excluded.{c}' for c in cols if c != 'url_key')}", tuple(row.values()))
+        values = ", ".join("%s::real[]" if c in VECTORS else "%s" for c in cols)
+        updates = ", ".join(f"{c} = coalesce(excluded.{c}, articles.{c})" if c in VECTORS else f"{c} = excluded.{c}"
+                            for c in cols if c != "url_key")
+        self._exec(f"insert into articles ({', '.join(cols)}) values ({values}) on conflict (url_key) do update set {updates}",
+                   tuple(row.values()))
 
     def articles(self, *, state: str | None = None) -> list[dict]:
         """Stored articles in the order they were graded (pending ones first), with the same keys as the SQLite Store."""
@@ -101,3 +114,18 @@ class PgStore:
             r["graded_at"] = _iso(r["graded_at"])
             rows.append(r)
         return rows
+
+    def title_index(self) -> tuple[list[str], list[str], np.ndarray]:
+        """Url keys, titles and title vectors of every article that has one, for the near-duplicate check."""
+        rows = self._exec("select url_key, title, title_vec::real[] from articles where title_vec is not null order by id").fetchall()
+        return [r[0] for r in rows], [r[1] for r in rows], np.array([r[2] for r in rows], dtype=np.float32)
+
+    def titles_without_vectors(self) -> list[tuple[str, str]]:
+        return self._exec("select url_key, title from articles where title_vec is null order by id").fetchall()
+
+    def set_title_vectors(self, rows: list[tuple[str, np.ndarray]]) -> None:
+        """One round trip for all of them: the old pipeline's articles arrive in the hundreds."""
+        if rows:
+            self._exec("update articles a set title_vec = v.vec::real[]::extensions.vector from"
+                       " unnest(%s::text[], %s::text[]) as v(url_key, vec) where a.url_key = v.url_key",
+                       ([k for k, _ in rows], ["{" + ",".join(map(str, _floats(v))) + "}" for _, v in rows]))

@@ -11,6 +11,8 @@ from pathlib import Path
 from typing import Protocol
 from urllib.parse import urlsplit
 
+import numpy as np
+
 from memex.config import settings
 from memex.schemas import Grade
 
@@ -26,8 +28,12 @@ class PoolStore(Protocol):
     def seen(self, url_key: str) -> bool: ...
     def mark_seen(self, url_key: str, source_id: str, url: str, title: str, outcome: str) -> None: ...
     def save_article(self, *, url_key: str, grade: Grade, published: str | None, unverified: list[str], state: str,
-                     reason: str | None, via: str) -> None: ...
+                     reason: str | None, via: str, title_vec: np.ndarray | None = None,
+                     embedding: np.ndarray | None = None) -> None: ...
     def articles(self, *, state: str | None = None) -> list[dict]: ...
+    def title_index(self) -> tuple[list[str], list[str], np.ndarray]: ...
+    def titles_without_vectors(self) -> list[tuple[str, str]]: ...
+    def set_title_vectors(self, rows: list[tuple[str, np.ndarray]]) -> None: ...
 
 
 def open_store() -> PoolStore:
@@ -45,7 +51,7 @@ CREATE TABLE IF NOT EXISTS articles (
     url_key TEXT PRIMARY KEY, doc_id TEXT, source_id TEXT, url TEXT, host TEXT, title TEXT, published TEXT, graded_at TEXT,
     domain TEXT, topics TEXT, category TEXT, type TEXT, quality INTEGER, confidence TEXT, is_promotional INTEGER,
     breakthrough INTEGER, open_source INTEGER, highlight_note TEXT, summary TEXT, why TEXT, unverified_numbers TEXT,
-    state TEXT, reason TEXT, via TEXT);
+    state TEXT, reason TEXT, via TEXT, title_vec BLOB, embedding BLOB);
 CREATE TABLE IF NOT EXISTS page_state (
     url_key TEXT PRIMARY KEY, lastmod TEXT, text_hash TEXT, checked_at TEXT);
 CREATE TABLE IF NOT EXISTS http_validators (
@@ -55,6 +61,11 @@ ARTICLE_COLUMNS = ("url_key, doc_id, source_id, url, host, title, published, gra
                    " confidence, is_promotional, breakthrough, open_source, highlight_note, summary, why, unverified_numbers, state,"
                    " reason, via")
 FLAGS = ("is_promotional", "breakthrough", "open_source")
+VECTORS = ("title_vec", "embedding")  # float32 bytes here; vector(384) columns in Postgres
+
+
+def _blob(vector: np.ndarray | None) -> bytes | None:
+    return None if vector is None else np.asarray(vector, dtype=np.float32).tobytes()
 
 
 class Store:
@@ -65,6 +76,10 @@ class Store:
         self.db = sqlite3.connect(path, check_same_thread=False)
         self._lock = threading.RLock()
         self.db.executescript(SCHEMA)
+        have = {row[1] for row in self.db.execute("PRAGMA table_info(articles)")}
+        for col in VECTORS:  # a file made before the vector columns existed
+            if col not in have:
+                self.db.execute(f"ALTER TABLE articles ADD COLUMN {col} BLOB")
         self.db.commit()
 
     def page_state(self, url_key: str) -> dict | None:
@@ -103,15 +118,20 @@ class Store:
         self.db.commit()
 
     def save_article(self, *, url_key: str, grade: Grade, published: str | None, unverified: list[str], state: str,
-                     reason: str | None, via: str) -> None:
+                     reason: str | None, via: str, title_vec: np.ndarray | None = None,
+                     embedding: np.ndarray | None = None) -> None:
         """One graded article: state 'admitted' (in the pool) or 'rejected' (reason says why). via says how it was found:
-        'seed' (a feed's new post) or 'archive' (an old post from a dormant blog). A later grade of the same URL replaces it."""
+        'seed' (a feed's new post) or 'archive' (an old post from a dormant blog). A later grade of the same URL replaces it,
+        keeping the vectors it does not bring."""
         row = (url_key, grade.doc_id, grade.source, grade.url, urlsplit(grade.url).netloc, grade.title, published,
                time.strftime("%Y-%m-%dT%H:%M:%S"), grade.domain, json.dumps(grade.topics), grade.category, grade.type, grade.quality,
                grade.confidence, int(grade.is_promotional), int(grade.breakthrough), int(grade.open_source), grade.highlight_note,
                grade.summary_2_lines, grade.why_it_matters, json.dumps(unverified), state, reason, via)
         with self._lock:
-            self.db.execute(f"INSERT OR REPLACE INTO articles ({ARTICLE_COLUMNS}) VALUES ({', '.join('?' * len(row))})", row)
+            old = self.db.execute("SELECT title_vec, embedding FROM articles WHERE url_key = ?", (url_key,)).fetchone() or (None, None)
+            vectors = (_blob(title_vec) or old[0], _blob(embedding) or old[1])
+            self.db.execute(f"INSERT OR REPLACE INTO articles ({ARTICLE_COLUMNS}, {', '.join(VECTORS)})"
+                            f" VALUES ({', '.join('?' * (len(row) + 2))})", row + vectors)
             self.db.commit()
 
     def articles(self, *, state: str | None = None) -> list[dict]:
@@ -124,3 +144,17 @@ class Store:
             r["topics"], r["unverified_numbers"] = json.loads(r["topics"]), json.loads(r["unverified_numbers"])
             r.update({f: bool(r[f]) for f in FLAGS})
         return rows
+
+    def title_index(self) -> tuple[list[str], list[str], np.ndarray]:
+        """Url keys, titles and title vectors of every article that has one, for the near-duplicate check."""
+        rows = self.db.execute("SELECT url_key, title, title_vec FROM articles WHERE title_vec IS NOT NULL ORDER BY rowid").fetchall()
+        vectors = np.array([np.frombuffer(r[2], dtype=np.float32) for r in rows], dtype=np.float32)
+        return [r[0] for r in rows], [r[1] for r in rows], vectors
+
+    def titles_without_vectors(self) -> list[tuple[str, str]]:
+        return self.db.execute("SELECT url_key, title FROM articles WHERE title_vec IS NULL ORDER BY rowid").fetchall()
+
+    def set_title_vectors(self, rows: list[tuple[str, np.ndarray]]) -> None:
+        with self._lock:
+            self.db.executemany("UPDATE articles SET title_vec = ? WHERE url_key = ?", [(_blob(v), k) for k, v in rows])
+            self.db.commit()

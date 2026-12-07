@@ -4,8 +4,9 @@ The Python half of Memex: the daily job that collects articles in the owner's do
 (`claude -p` on a Claude subscription, never an API key). Later milestones add the shared Postgres pool, new sources,
 learning from reading time and the pick of ten articles a day.
 
-Today it fetches the seed feeds and grades what is new. Only articles in the owner's domains that clear the quality bar
-enter the pool; the rest are stored with the reason, so nothing is graded twice. The pool lives in Postgres on Supabase
+Today it fetches the seed feeds and grades what is new. Two free local checks come first: a domain gate drops headlines
+outside the owner's domains, and a near-duplicate check drops a story the pool already has. Only articles in the owner's
+domains that clear the quality bar enter the pool; the rest are stored with the reason, so nothing is graded twice. The pool lives in Postgres on Supabase
 when `DATABASE_URL` is set, and in a local SQLite file otherwise (tests, offline runs).
 
 > This folder is in a public repository. Private data (the database, `.env` and everything under `data/`) is git-ignored.
@@ -18,6 +19,9 @@ py -3.14 -m venv .venv
 copy .env.example .env      # optional for the tests; .env is git-ignored
 .venv\Scripts\python -m pytest -q
 ```
+
+The first run that needs the embedding model downloads it (about 70 MB, into the git-ignored `data/models/`). The tests
+use a stand-in and never download it.
 
 To use the shared pool, put Supabase's Session pooler string in `.env` as `DATABASE_URL` (Supabase dashboard,
 **Connect** at the top of the project, **Session pooler**: port 5432, user `postgres.<project-ref>`, with the password
@@ -57,14 +61,34 @@ and it is not promotional (unless it is a breakthrough or open source). Back-dat
 
 The model is `claude-haiku-5-5` (setting `GRADE_MODEL`), chosen by the eval in [`evals/`](evals/README.md).
 
+## The free checks before grading
+
+A Claude call is the scarce resource (at most 60 a day), so two checks run on the PC or runner first, with a small local
+embedding model ([`embeddings.py`](src/memex/embeddings.py): `BAAI/bge-small-en-v1.5` through fastembed, CPU only).
+
+- **Domain gate.** The title and the start of the feed's snippet are compared with each topic's description and
+  example headlines, and with subjects outside every domain ([`taxonomy.py`](src/memex/taxonomy.py)). A headline
+  must be closer to a topic than to any outside subject by `GATE_MARGIN`. This runs before the per-source cap, so a
+  source's off-domain posts do not take its places. A watched page with no title yet skips it.
+- **Near-duplicates.** A title at least 0.92 alike to one already in the pool (or accepted earlier in the run) is the
+  same story from another url, unless both titles carry numbers and they differ (Postgres 17 and 18 stay apart).
+
+What they stop is remembered as seen, with the reason (`skipped:outside_domains`, `skipped:near_duplicate`). Both
+thresholds were set by [`evals/domain_gate.py`](evals/domain_gate.py) on real headlines; the results are in the evals
+README. `memex grade URL` also prints what the gate would decide.
+
+Each graded article keeps two vectors in the pool: its title (for the near-duplicate check) and its title with the
+two-line summary (for picking the day's ten, phase 3).
+
 ## Layout
 
 | Path | What it does |
 |---|---|
 | `src/memex/cli.py` | the `memex` command |
-| `src/memex/daily.py` | one run over a feed: fetch, skip what was seen, get the full text, grade, store |
+| `src/memex/daily.py` | one run over a feed: fetch, skip what was seen, the free checks, get the full text, grade, store |
+| `src/memex/embeddings.py` | the local embedding model, the domain gate and the near-duplicate check |
 | `src/memex/config.py` | settings from the environment |
-| `src/memex/taxonomy.py` | the owner's domains and topics |
+| `src/memex/taxonomy.py` | the owner's domains and topics, with the gate's example headlines and outside subjects |
 | `src/memex/db/store.py` | SQLite store for tests and local runs; `open_store()` picks Postgres when `DATABASE_URL` is set |
 | `src/memex/db/pg_store.py` | the same store on Postgres (the shared pool on Supabase) |
 | `src/memex/db/migrate.py` | applies `../supabase/migrations`, recording each in the Supabase CLI's history table |
@@ -73,6 +97,6 @@ The model is `claude-haiku-5-5` (setting `GRADE_MODEL`), chosen by the eval in [
 | `src/memex/sources/` | the seed registry; RSS, sitemap, listing-page, EDGAR and NITI adapters; full-text fetching |
 | `src/memex/summarize/` | the locked-down `claude -p` backend, the prompt, the grading call, the admission rule and the number check |
 | `tests/` | unit tests, with no network and no model calls; the Postgres ones need `TEST_DATABASE_URL` |
-| `evals/` | the model-choice eval and its results |
+| `evals/` | the model-choice and domain-gate evals and their results |
 | `scripts/probe_feeds.py` | checks candidate engineering feeds |
 | `docs/sources.md` | research notes on sources |

@@ -17,6 +17,7 @@ class Settings:
     db_path: Path = ROOT / os.getenv("DB_PATH", "data/memex.sqlite")
     usage_log: Path = ROOT / "data" / "llm_usage.jsonl"
     redirect_cache: Path = ROOT / "data" / "cache" / "redirects.sqlite"
+    model_cache: Path = ROOT / "data" / "models"  # the local embedding model (embeddings.py), downloaded on first use
     # Grading runs `claude -p` on the owner's Claude subscription. Empty = auto-detect.
     claude_bin: str = os.getenv("CLAUDE_BIN", "")
     grade_model: str = os.getenv("GRADE_MODEL", "claude-haiku-5-5")  # chosen by the model eval (evals/README.md)

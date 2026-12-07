@@ -1,5 +1,8 @@
 # Evals
 
+Two evals, each run by hand and recorded here: which Claude model grades the pool, and the thresholds of the free checks
+that run before grading.
+
 ## Model choice: which Claude model grades the pool
 
 [`model_choice.py`](model_choice.py) answers one question: can the cheaper model grade articles as well as the stronger one?
@@ -69,3 +72,72 @@ python -I evals/model_choice.py report --models haiku,sonnet  # writes data/mode
 
 Grading goes through `grade_article`, the function the daily job calls, so the eval always measures the production
 prompt, schema and settings. Use the venv's Python (`.venv\Scripts\python` on Windows, `.venv/bin/python` on a Mac).
+
+## Domain gate and near-duplicates: the free checks before grading
+
+[`domain_gate.py`](domain_gate.py) sets the two thresholds in [`embeddings.py`](../src/memex/embeddings.py). Both checks
+run on a small local embedding model (`BAAI/bge-small-en-v1.5`) before an article is fetched, so whatever they stop
+costs no fetch and no Claude call.
+
+**Data (2026-12-08).** 890 headlines, each with its title and, where the source has one, a snippet:
+
+| Source | Headlines |
+|---|---|
+| Hacker News, previous 10 days, at least 100 points | 417 |
+| Lobsters (hottest and newest) | 25 |
+| arXiv, newest 15 in each of 14 categories | 187 |
+| Seed feeds: the newest posts of the last 60 days, up to 4 per feed, from 85 feeds | 261 |
+
+**Labels.** The grading model (Haiku) named each headline's topic and domain from the same title and snippet the gate
+sees. It was told to choose a topic when unsure, because a later step reads the whole article; the gate should stop
+only what the grader would call `none`. A first pass that asked for the domain alone called just 48 of the 890 `none`,
+putting an earthquake report and the extinction of Steller's sea cow under science. The labels used here require one
+of the listed topics: 730 in a domain and 160 `none`. Spot checks show noise in both directions (it calls some
+condensed-matter arXiv papers `none`), so read the figures as approximate. The two passes took 30 Haiku calls.
+
+**Results.** The score is the similarity to the closest topic (its description or an example headline) minus the
+similarity to the closest subject outside the domains.
+
+| Score | AUC | Keeping 95% of in-domain stops | Keeping 97% stops | Keeping 99% stops |
+|---|---|---|---|---|
+| Margin: closest topic minus closest outside subject | 0.83 | 45% of `none` | 29% | 17% |
+| Closest topic alone | 0.77 | 31% | 25% | 16% |
+
+At a margin of 0, by source:
+
+| Source | In-domain headlines stopped | `none` headlines stopped |
+|---|---|---|
+| Hacker News | 14 of 318 | 31 of 99 |
+| Seed feeds | 5 of 224 | 13 of 37 |
+| arXiv | 3 of 169 | 2 of 18 |
+| Lobsters | 0 of 19 | 1 of 6 |
+
+**Decision.** `GATE_MARGIN = 0`, which keeps 97% of what the labels put in a domain. On Hacker News about one
+off-domain story in three never costs a fetch or a Claude call, for about one in-domain story in 25. The in-domain
+stories it stops are mostly opinion pieces and AI applied to other fields (an archaeology dataset, a media model).
+After reading them, one example headline for applied AI was added to `taxonomy.py`; it rescued one story and left the
+totals unchanged. Because that change was made on this sample, check the figures again on a fresh one.
+
+**Near-duplicates.** `python -I evals/domain_gate.py pairs` lists the most alike titles in the sample:
+
+- **Real duplicates scored 0.93 to 1.00.** These were the same story from two outlets, or posted twice. Examples:
+  "Tesla, SpaceX Call Off Merger Talks" and "Tesla and SpaceX end talks over merger" (0.93); two Intel hyper-threading
+  bug reports (0.95).
+- **The closest two different articles scored 0.925.** Both were post-quantum cryptography pieces in a busy week.
+- **One false match above that:** "Ask HN: Who is hiring?" and "Who wants to be hired?" for the same month (0.965).
+
+The threshold stays at the planned 0.92. The number rule separated "Cohere Transcribe 2" from "MAI Transcribe 2.5"
+(0.915). In its first form, which required equal numbers, it also split two real duplicates: "1st images" and "First
+Images" (0.93), and "4D" and "four-dimensional" (0.93). It now applies only when both titles carry numbers.
+
+### Running it again
+
+Re-run it after changing the anchors in `taxonomy.py`, the model or the thresholds. Run it from `pipeline/`. The
+headlines and labels stay in the git-ignored `data/domain-gate/`.
+
+```text
+python -I evals/domain_gate.py collect          # about 900 headlines; a few minutes
+python -I evals/domain_gate.py label            # about 15 Haiku calls; resumes where it stopped
+python -I evals/domain_gate.py report --show    # the table above, and the headlines the gate gets wrong
+python -I evals/domain_gate.py pairs            # the most alike titles
+```

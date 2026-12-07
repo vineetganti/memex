@@ -1,11 +1,11 @@
-"""One run over a feed: fetch the sources, keep what is new, get the full text, grade it, and store it as admitted to
-the pool or rejected (with why).
+"""One run over a feed: fetch the sources, keep what is new, drop what is outside the owner's domains or a near-duplicate
+(two free local checks, embeddings.py), get the full text, grade it, and store it as admitted to the pool or rejected
+(with why).
 
 Idempotent: every handled URL goes into the seen-set, so a second run only touches new items. Transient failures
 (network errors, LLM errors) are NOT marked seen and are retried next run; deliberate skips (paywalled, robots,
 too short) are marked seen so they are not retried every day.
 """
-import difflib
 import hashlib
 import json
 import time
@@ -14,10 +14,13 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Callable
 
+import numpy as np
 from pydantic import ValidationError
 
+from memex import embeddings
 from memex.config import settings
 from memex.db.store import PoolStore, open_store
+from memex.embeddings import DomainGate, TitleIndex, article_text, gate_text
 from memex.parse.canonicalize import canonicalize
 from memex.schemas import Document, Grade
 from memex.sources.article import ensure_full_text
@@ -47,7 +50,6 @@ class FeedItem:
     source: Source
     published: datetime | None
     unverified: list[str]
-    duplicate_of: str | None = None
 
 
 @dataclass
@@ -84,6 +86,49 @@ def _usage_since(offset: int) -> dict:
             "cost_usd": round(sum(r.get("cost_usd") or 0 for r in rows), 4)}
 
 
+class Screen:
+    """The free checks before an article is fetched and graded (embeddings.py): the domain gate on its title and snippet,
+    then its title against every article in the pool and those accepted earlier in this run. It also makes the vectors
+    stored with each graded article."""
+
+    def __init__(self, store: PoolStore, embed: embeddings.Embed):
+        self.embed = embed
+        self.gate = DomainGate(embed)
+        missing = store.titles_without_vectors()  # e.g. the old pipeline's articles, on the first run after the import
+        if missing:
+            store.set_title_vectors(list(zip([k for k, _ in missing], embed([t for _, t in missing]))))
+        self.titles = TitleIndex(*store.title_index())
+
+    def outside_domains(self, entries: list[FeedEntry]) -> list[bool]:
+        """Which entries the gate stops. One with no title yet (a watched page, named only by its url) passes: its source
+        lists only the paths worth reading."""
+        stopped = [False] * len(entries)
+        titled = [i for i, e in enumerate(entries) if e.title.strip()]
+        for i, score in zip(titled, self.gate.score([gate_text(entries[i].title, entries[i].body_html) for i in titled])):
+            stopped[i] = not score.passes
+        return stopped
+
+    def duplicate(self, key: str, title: str) -> tuple[str | None, np.ndarray]:
+        """The url key of an earlier article with the same title (or None), and the title's vector. A title that is not a
+        duplicate joins the index, so a second copy later in this run is caught too."""
+        vector = self.embed([title])[0]
+        earlier = self.titles.duplicate_of(title, vector, own_key=key)
+        if earlier is None:
+            self.titles.add(key, title, vector)
+        return earlier, vector
+
+    def article_vector(self, item: Grade) -> np.ndarray:
+        return self.embed([article_text(item.title, item.summary_2_lines)])[0]
+
+
+def _final_skip(store: PoolStore, report: "Report", src: Source, entry: FeedEntry, key: str, why: str) -> None:
+    """A decision that holds: remembered as seen, so the entry is not looked at again (a watched page: until it changes)."""
+    report.skipped[why] += 1
+    store.mark_seen(key, src.id, entry.link, entry.title, f"skipped:{why}")
+    if src.kind in WATCHED:
+        store.set_page_state(key, entry.date.isoformat() if entry.date else None, None)
+
+
 def _page_changed(store: PoolStore, entry: FeedEntry) -> bool:
     """A watched (sitemap) page is worth a look when it was never handled, or its lastmod moved past the one we recorded.
     A page with no lastmod can only be new, never updated."""
@@ -97,12 +142,13 @@ def _page_changed(store: PoolStore, entry: FeedEntry) -> bool:
 
 
 def _archive_picks(dormant: list[tuple[Source, list[FeedEntry]]], *, store: PoolStore, report: Report, feed: str, now: datetime, per_run: int,
-                   tries: int, ensure, grade, log) -> None:
+                   tries: int, screen: Screen, ensure, grade, log) -> None:
     """Resurface up to `per_run` old posts from dormant feeds, one source per day in turn (so no blog dominates).
 
     From each source it takes the newest post not handled yet. A post that is paywalled, unreadable, not admitted or
     graded below ARCHIVE_MIN_QUALITY is remembered as seen and the next source is tried, at most `tries` posts in all, so
-    a run that finds nothing worth reading costs a bounded number of model calls. Picks are stored with via 'archive'."""
+    a run that finds nothing worth reading costs a bounded number of model calls. A post the free checks stop does not
+    count as a try. Picks are stored with via 'archive'."""
     order = sorted(dormant, key=lambda p: p[0].id)
     start = now.toordinal() % len(order)
     picked = attempts = 0
@@ -115,6 +161,15 @@ def _archive_picks(dormant: list[tuple[Source, list[FeedEntry]]], *, store: Pool
         if not pool:
             continue
         entry, key = pool[0], url_key(pool[0].link)
+        if screen.outside_domains([entry])[0]:
+            _final_skip(store, report, src, entry, key, "outside_domains")
+            continue
+        title_vec = None
+        if entry.title.strip():
+            earlier, title_vec = screen.duplicate(key, entry.title)
+            if earlier:
+                _final_skip(store, report, src, entry, key, "near_duplicate")
+                continue
         attempts += 1
         doc = entry_to_document(src, entry)
         if doc is None:
@@ -126,6 +181,11 @@ def _archive_picks(dormant: list[tuple[Source, list[FeedEntry]]], *, store: Pool
                 if why not in TRANSIENT:
                     store.mark_seen(key, src.id, entry.link, entry.title, f"skipped:{why}")
                 continue
+        if title_vec is None:  # no title in the feed: it is known only now
+            earlier, title_vec = screen.duplicate(key, doc.title)
+            if earlier:
+                _final_skip(store, report, src, entry, key, "near_duplicate")
+                continue
         try:
             item = grade(doc)
         except (LLMError, ValidationError) as ex:
@@ -134,14 +194,17 @@ def _archive_picks(dormant: list[tuple[Source, list[FeedEntry]]], *, store: Pool
         published = doc.published.isoformat() if doc.published else None
         unverified = unverified_numbers(doc.body_text, f"{item.summary_2_lines} {item.why_it_matters}")
         reason = admit(item) or ("below_archive_bar" if item.quality < ARCHIVE_MIN_QUALITY else None)
+        vectors = dict(title_vec=title_vec, embedding=screen.article_vector(item))
         if reason:
             report.skipped["archive_not_worth_it"] += 1
-            store.save_article(url_key=key, grade=item, published=published, unverified=unverified, state="rejected", reason=reason, via="archive")
+            store.save_article(url_key=key, grade=item, published=published, unverified=unverified, state="rejected", reason=reason,
+                               via="archive", **vectors)
             store.mark_seen(key, src.id, doc.url, doc.title, "skipped:archive_not_worth_it")
             continue
         report.items.append(FeedItem(item, src, doc.published, unverified))
         report.archive_picked.append(doc.url)
-        store.save_article(url_key=key, grade=item, published=published, unverified=unverified, state="admitted", reason=None, via="archive")
+        store.save_article(url_key=key, grade=item, published=published, unverified=unverified, state="admitted", reason=None,
+                           via="archive", **vectors)
         store.mark_seen(key, src.id, doc.url, doc.title, "graded")
         log(f"  [archive] q{item.quality} {src.id:16} {item.title[:70]}")
         picked += 1
@@ -156,16 +219,18 @@ def run_feed(
     fetch_page: Callable[[Source, PoolStore, datetime], list[FeedEntry]] = fetch_page_entries,
     ensure: Callable[[Document], tuple[Document | None, str]] = ensure_full_text,
     grade: Callable[[Document], Grade] = grade_article,
+    embed: embeddings.Embed | None = None,
     log: Callable[[str], None] = print,
 ) -> Report:
     store = store or open_store()
+    screen = Screen(store, embed or embeddings.default_embed)
     now = now or datetime.now(timezone.utc)
     report = Report(feed=feed, days=days)
     usage_offset = settings.usage_log.stat().st_size if settings.usage_log.exists() else 0
     t0 = time.time()
     cutoff = now - timedelta(days=days)
 
-    candidates: list[tuple[Source, FeedEntry]] = []
+    pending: list[tuple[Source, list[FeedEntry]]] = []
     dormant: list[tuple[Source, list[FeedEntry]]] = []
     for src in (sources if sources is not None else [s for s in by_feed(feed, usable_only=True) if s.kind in ("rss", "sitemap", "page")]):
         try:
@@ -187,7 +252,17 @@ def run_feed(
         else:
             new = fresh if refresh else [e for e in fresh if not store.seen(url_key(e.link))]  # refresh: grade again what was seen
         report.already_seen += len(fresh) - len(new)
-        new.sort(key=lambda e: e.date or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
+        pending.append((src, new))
+    # The domain gate runs before the caps, so a source's off-domain posts do not take its places.
+    flat = [(src, e) for src, new in pending for e in new]
+    stopped = {e.link for (src, e), stop in zip(flat, screen.outside_domains([e for _, e in flat])) if stop}
+    for src, e in flat:
+        if e.link in stopped:
+            _final_skip(store, report, src, e, url_key(e.link), "outside_domains")
+    candidates: list[tuple[Source, FeedEntry]] = []
+    for src, new in pending:
+        new = sorted((e for e in new if e.link not in stopped), key=lambda e: e.date or datetime.min.replace(tzinfo=timezone.utc),
+                     reverse=True)
         report.over_cap += max(0, len(new) - per_source_cap)  # not marked seen: picked up on a later run
         candidates += [(src, e) for e in new[:per_source_cap]]
     candidates.sort(key=lambda p: p[1].date or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
@@ -200,6 +275,12 @@ def run_feed(
         key = url_key(entry.link)
         watched = src.kind in WATCHED
         lastmod = entry.date.isoformat() if entry.date else None
+        title_vec = None
+        if entry.title.strip():  # the title is known before the fetch, so a duplicate costs nothing
+            earlier, title_vec = screen.duplicate(key, entry.title)
+            if earlier:
+                _final_skip(store, report, src, entry, key, "near_duplicate")
+                continue
         doc = entry_to_document(src, entry)
         if doc is None:
             report.skipped["paywalled"] += 1
@@ -224,6 +305,11 @@ def run_feed(
                 report.skipped["unchanged"] += 1
                 continue
             report.updated += 1 if old and old["text_hash"] else 0
+        if title_vec is None:  # a watched page: its title is known only now
+            earlier, title_vec = screen.duplicate(key, doc.title)
+            if earlier:
+                _final_skip(store, report, src, entry, key, "near_duplicate")
+                continue
         try:
             item = grade(doc)
         except (LLMError, ValidationError) as ex:  # not marked seen: graded again next run
@@ -234,22 +320,18 @@ def run_feed(
         reason = admit(item)
         unverified = unverified_numbers(doc.body_text, f"{item.summary_2_lines} {item.why_it_matters}")
         store.save_article(url_key=key, grade=item, published=doc.published.isoformat() if doc.published else None,
-                           unverified=unverified, state="rejected" if reason else "admitted", reason=reason, via="seed")
+                           unverified=unverified, state="rejected" if reason else "admitted", reason=reason, via="seed",
+                           title_vec=title_vec, embedding=screen.article_vector(item))
         store.mark_seen(key, src.id, doc.url, doc.title, f"rejected:{reason}" if reason else "graded")  # final either way
         if reason:
             report.rejected[reason] += 1
             log(f"  [{i}/{len(candidates)}] q{item.quality} {src.id:16} rejected ({reason}): {item.title[:60]}")
             continue
-        fi = FeedItem(item, src, doc.published, unverified)
-        for other in report.items:  # simple near-duplicate title check; embedding-based dedupe comes with the pool
-            if difflib.SequenceMatcher(None, other.item.title.lower(), item.title.lower()).ratio() >= 0.9:
-                fi.duplicate_of = other.item.doc_id
-                break
-        report.items.append(fi)
+        report.items.append(FeedItem(item, src, doc.published, unverified))
         log(f"  [{i}/{len(candidates)}] q{item.quality} {src.id:16} {item.title[:70]}")
     if dormant and archive_per_run > 0:
         _archive_picks(dormant, store=store, report=report, feed=feed, now=now, per_run=archive_per_run, tries=archive_tries,
-                       ensure=ensure, grade=grade, log=log)
+                       screen=screen, ensure=ensure, grade=grade, log=log)
     report.seconds = time.time() - t0
     report.usage = _usage_since(usage_offset)
     return report

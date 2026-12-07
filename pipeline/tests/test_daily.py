@@ -100,11 +100,12 @@ def test_rejected_articles_are_stored_with_why_and_never_graded_again(tmp_path):
     assert len(calls) == 3  # a rejection is final: nothing is graded twice
 
 
-def test_numbers_check_and_duplicate_titles(tmp_path):
+def test_numbers_check_and_near_duplicate_titles(tmp_path):
     feeds = {A.url: [entry("p1", title="Making Failure Diagnosis Reliable")], B.url: [entry("q1", title="Making failure diagnosis reliable!")]}
-    rep, _ = run(tmp_path, feeds, grade=fake_grade(number=99))
+    rep, store = run(tmp_path, feeds, grade=fake_grade(number=99))
     assert all(f.unverified == ["99"] for f in rep.items)  # 99 is not in the article; 42 is, but was not claimed
-    assert sum(f.duplicate_of is not None for f in rep.items) == 1  # the near-identical second title is marked, not dropped
+    assert len(rep.items) == 1 and rep.skipped["near_duplicate"] == 1  # the second copy is neither fetched nor graded
+    assert store.seen(url_key("https://x.dev/q1"))  # and it is not looked at again
     assert unverified_numbers("cut by 42 percent in 2026-07", "fell 42% since 2026-07-01 and 7 times") == ["7"]
 
 

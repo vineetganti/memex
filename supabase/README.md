@@ -6,6 +6,7 @@ applied in name order, each once.
 | Migration | What it adds |
 |---|---|
 | [`20261208120000_pool.sql`](migrations/20261208120000_pool.sql) | the shared pool: articles (graded, rejected or pending), the urls already handled, page and feed caches, and the ratings from the old pipeline |
+| [`20261208130000_vectors.sql`](migrations/20261208130000_vectors.sql) | pgvector (in the `extensions` schema) and two vectors per article: its title, and its title with the summary |
 
 ## Applying them
 

@@ -63,6 +63,11 @@ def _grade(args: argparse.Namespace) -> None:
     unverified = unverified_numbers(doc.body_text, f"{grade.summary_2_lines} {grade.why_it_matters}")
     if unverified:
         print(f"\nNumbers in the summary that the text does not support: {', '.join(unverified)}")
+    from memex.embeddings import DomainGate, default_embed, gate_text
+
+    gate = DomainGate(default_embed).score([gate_text(doc.title, doc.body_text[:1000])])[0]
+    print(f"\nDomain gate, on the title and opening: closest topic {gate.topic}, margin {gate.margin:+.3f},"
+          f" {'kept' if gate.passes else 'stopped'} (a daily run checks the title and feed snippet before fetching)")
     reason = admit(grade)
     print("\nAdmitted to the pool." if reason is None else f"\nKept out of the pool: {reason}")
 

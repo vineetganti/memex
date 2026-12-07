@@ -3,6 +3,7 @@ imports once; a daily run works on Postgres. The Postgres tests run only when TE
 (README); without it they are skipped."""
 import sqlite3
 
+import numpy as np
 import psycopg
 import pytest
 
@@ -73,6 +74,22 @@ def test_articles_round_trip_and_a_later_grade_replaces_the_earlier_one(store):
         "highlight_note": "n", "summary": "s", "why": "w", "unverified_numbers": [], "state": "admitted", "reason": None,
         "via": "seed"}
     assert [r["url_key"] for r in store.articles(state="rejected")] == ["k2"]
+
+
+def test_title_vectors_are_stored_backfilled_and_kept_on_a_regrade(store):
+    unit = lambda i: np.eye(384, dtype=np.float32)[i]
+    store.save_article(url_key="k1", grade=grade(title="One"), published=None, unverified=[], state="admitted", reason=None,
+                       via="seed", title_vec=unit(1), embedding=unit(2))
+    store.save_article(url_key="k2", grade=grade("https://y.dev/b", title="Two"), published=None, unverified=[],
+                       state="rejected", reason="low_quality", via="seed")
+    assert store.titles_without_vectors() == [("k2", "Two")]
+    store.set_title_vectors([("k2", unit(3))])
+    store.save_article(url_key="k1", grade=grade(title="One", quality=5), published=None, unverified=[], state="admitted",
+                       reason=None, via="seed")  # a later grade without vectors keeps them
+    keys, titles, vectors = store.title_index()
+    got = {k: (t, v) for k, t, v in zip(keys, titles, vectors, strict=True)}  # in no particular order
+    assert sorted(got) == ["k1", "k2"] and store.titles_without_vectors() == []
+    assert got["k1"][0] == "One" and np.array_equal(got["k1"][1], unit(1)) and np.array_equal(got["k2"][1], unit(3))
 
 
 # ---- Postgres only ----------------------------------------------------------------------------------------------------

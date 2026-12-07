@@ -11,6 +11,8 @@ dependencies = [
   "python-dotenv",
   "pypdf",
   "psycopg[binary]>=3.2",
+  "fastembed>=0.9",  # the local embedding model for the domain gate and near-duplicates (embeddings.py)
+  "numpy",
 ]
 
 [project.optional-dependencies]

@@ -1,7 +1,10 @@
 """Shared test setup. pytest loads this before any test module imports memex."""
+import hashlib
 import os
+import re
 from urllib.parse import urlsplit, urlunsplit
 
+import numpy as np
 import pytest
 
 # The real pool's DATABASE_URL may be in pipeline/.env. dotenv never overrides a variable that is already set, even to an
@@ -11,6 +14,27 @@ os.environ["DATABASE_URL"] = ""
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 TEST_DB = "memex_test"  # the Postgres tests only ever write here, never to the database named in TEST_DATABASE_URL
 POOL_TABLES = "articles, seen_urls, page_state, http_validators, legacy_ratings"
+
+
+def words_embed(texts) -> np.ndarray:
+    """A stand-in for the embedding model: each word adds one to a slot picked by its hash, so texts that share words are
+    alike, the same text always gets the same vector, and nothing is downloaded."""
+    out = np.zeros((len(texts), 384), dtype=np.float32)
+    for i, text in enumerate(texts):
+        for word in re.findall(r"\w+", text.lower()):
+            out[i, int(hashlib.md5(word.encode()).hexdigest(), 16) % 384] += 1
+    norms = np.linalg.norm(out, axis=1, keepdims=True)
+    return out / np.where(norms == 0, 1, norms)
+
+
+@pytest.fixture(autouse=True)
+def no_embedding_model(monkeypatch):
+    """Tests never load the embedding model, and the domain gate lets everything through unless a test sets its margin
+    (tests/test_embeddings.py)."""
+    from memex import embeddings
+
+    monkeypatch.setattr(embeddings, "default_embed", words_embed)
+    monkeypatch.setattr(embeddings, "GATE_MARGIN", -2.0)
 
 
 @pytest.fixture(scope="session")
@@ -29,6 +53,8 @@ def pg_url() -> str:
             server.execute(f"create database {TEST_DB}")
     test_url = urlunsplit(urlsplit(url)._replace(path="/" + TEST_DB))
     with connect(test_url) as conn:
+        conn.execute("drop extension if exists vector cascade")
+        conn.execute("drop schema if exists extensions cascade")
         conn.execute("drop schema if exists supabase_migrations cascade")
         conn.execute("drop schema public cascade")
         conn.execute("create schema public")
