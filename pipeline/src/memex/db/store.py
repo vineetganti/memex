@@ -121,8 +121,8 @@ class Store:
                      reason: str | None, via: str, title_vec: np.ndarray | None = None,
                      embedding: np.ndarray | None = None) -> None:
         """One graded article: state 'admitted' (in the pool) or 'rejected' (reason says why). via says how it was found:
-        'seed' (a feed's new post) or 'archive' (an old post from a dormant blog). A later grade of the same URL replaces it,
-        keeping the vectors it does not bring."""
+        'seed' (a feed's new post), a hub's id ('hn', 'lobsters', 'hf-papers', 'arxiv') or 'archive' (an old post from a
+        dormant blog). A later grade of the same URL replaces it, keeping the vectors it does not bring."""
         row = (url_key, grade.doc_id, grade.source, grade.url, urlsplit(grade.url).netloc, grade.title, published,
                time.strftime("%Y-%m-%dT%H:%M:%S"), grade.domain, json.dumps(grade.topics), grade.category, grade.type, grade.quality,
                grade.confidence, int(grade.is_promotional), int(grade.breakthrough), int(grade.open_source), grade.highlight_note,

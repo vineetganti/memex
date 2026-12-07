@@ -1,7 +1,8 @@
 """Source registry: every place content comes from, and which public feed it belongs to.
 
-This is the seed list for the shared pool: the daily run reads the usable rss, sitemap and page sources. `section`
-splits a feed into labelled groups. Engineering sources come from engineering_feeds.json (verified by
+This is the seed list for the shared pool: the daily run reads the usable rss, sitemap, page and hub sources. Hubs
+(sources/hubs.py) are places where other readers already picked what is worth reading: Hacker News, Lobsters and paper
+lists. `section` splits a feed into labelled groups. Engineering sources come from engineering_feeds.json (verified by
 scripts/probe_feeds.py). Email sources are records of the old newsletter setup and are never fetched; planned
 sources are not built yet.
 """
@@ -18,6 +19,7 @@ FEEDS: dict[str, str] = {
     "world": "World",
     "science": "Science and research",
     "aerospace-defence": "Aerospace and defence",
+    "hubs": "Hubs: Hacker News, Lobsters and papers",
 }
 ENGINEERING_SECTIONS: dict[str, str] = {
     "ai-lab": "AI labs and research",
@@ -43,6 +45,8 @@ class Source:
     note: str = ""
     include: tuple[str, ...] = ()  # kind "sitemap" or "page": URL path prefixes worth reading; "{year}" means this and last year
     depth: int = 0  # kind "page": exact number of path segments of an article URL (0 = any); category pages sit at other depths
+    cap: int = 0  # most new items one run takes from this source; 0 = the run's own per-source cap
+    no_fetch: bool = False  # grade the text the source gives (a paper's abstract) and never fetch the page
 
 
 def _engineering() -> list[Source]:
@@ -151,9 +155,14 @@ SCIENCE_PAGES: list[Source] = [
 
 
 def _science() -> list[Source]:
+    # The arXiv rows are kept as the record of the owner's categories (ARXIV_CATEGORIES), but each one lists about 50 to
+    # 100 papers a day: they are read through the arxiv hub instead, a few a day.
     return SCIENCE_PAGES + [Source(id=i, name=n, feed="science", kind="rss" if s != "no_feed" else "none", url=u, section=t, status=s,
-                   active=i not in ("microsoft-quantum", "qiskit-medium"), note=note)
+                   active=i not in ("microsoft-quantum", "qiskit-medium") and t != "arxiv", note=note)
             for i, n, t, u, s, note in _SCIENCE]
+
+
+ARXIV_CATEGORIES: tuple[str, ...] = tuple(u.rsplit("/", 1)[-1] for _, _, t, u, _, _ in _SCIENCE if t == "arxiv")
 
 
 _AERO = "aerospace-defence"
@@ -198,7 +207,20 @@ AEROSPACE_DEFENCE: list[Source] = [
     Source("hal", "Hindustan Aeronautics", _AERO, "none", "https://hal-india.co.in/", "industry", "no_feed", note="sitemap lists a single URL"),
 ]
 
-SOURCES: list[Source] = _engineering() + EMAIL_AND_PLANNED + _science() + AEROSPACE_DEFENCE
+# Checked 2026-12-08 with one live call each (sources/hubs.py has the rules). cap: the most new items one run takes;
+# no_fetch: graded on the abstract the hub gives.
+HUBS: list[Source] = [
+    Source("hn", "Hacker News", "hubs", "hub", "https://hn.algolia.com/api/v1/search_by_date", status="verified", cap=15,
+           note="stories from the last 48 hours with at least 100 points, about 40 a day, most points first"),
+    Source("lobsters", "Lobsters", "hubs", "hub", "https://lobste.rs/hottest.json", status="verified", cap=10,
+           note="the 25 hottest stories, with their tags"),
+    Source("hf-papers", "Hugging Face daily papers", "hubs", "hub", "https://huggingface.co/api/daily_papers", status="verified",
+           cap=8, no_fetch=True, note="AI papers with at least 10 upvotes (of about 50 a day), most upvotes first"),
+    Source("arxiv", "arXiv", "hubs", "hub", "https://export.arxiv.org/api/query", status="verified", cap=7, no_fetch=True,
+           note="the newest papers in ARXIV_CATEGORIES, two per category, from one API call"),
+]
+
+SOURCES: list[Source] = _engineering() + EMAIL_AND_PLANNED + _science() + AEROSPACE_DEFENCE + HUBS
 
 
 def by_feed(feed: str, *, usable_only: bool = False) -> list[Source]:

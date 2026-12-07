@@ -44,6 +44,8 @@ NON_CONTENT_URL_PARTS = ("unsubscribe", "optout", "opt-out", "manage-preferences
 
 
 # Medium appends ?source=rss-<id>... / email-<id>... / post_page-... on ANY domain (netflixtechblog.com is a custom domain).
+ARXIV_HOSTS = {"arxiv.org", "www.arxiv.org", "export.arxiv.org"}
+ARXIV_PAPER = re.compile(r"^/(?:abs|pdf)/(.+?)(?:v\d+)?(?:\.pdf)?$")  # /abs/2612.04896v2, /pdf/2612.04896, /abs/hep-th/9901001
 MEDIUM_SOURCE_VALUE = re.compile(r"^(rss|email|post_page|collection_home|home_page|topic_page|user_profile|read_next)[-_]", re.I)
 
 
@@ -59,6 +61,9 @@ def _is_tracking(key: str, host: str = "", value: str = "") -> bool:
 def canonicalize(url: str) -> str:
     parts = urlsplit(url.strip())
     host = (parts.hostname or "").lower()
+    paper = ARXIV_PAPER.match(parts.path) if host in ARXIV_HOSTS else None
+    if paper:  # one url per paper, whichever version or format was linked
+        return f"https://arxiv.org/abs/{paper.group(1)}"
     query = sorted((k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if not _is_tracking(k, host, v))
     return urlunsplit((
         parts.scheme.lower(),

@@ -49,6 +49,25 @@ memex migrate                       apply ../supabase/migrations to the DATABASE
 memex import OLD_DB                 copy the old pipeline's SQLite database into it, once (running it again adds nothing)
 ```
 
+## Where articles come from
+
+- **Seed feeds** ([`sources/registry.py`](src/memex/sources/registry.py)): about 100 blogs, journals and news sites in
+  the owner's domains, read by RSS, sitemap or listing page. A run takes at most `--cap` new posts from each.
+- **Hubs** ([`sources/hubs.py`](src/memex/sources/hubs.py)): places where other readers already picked what is worth
+  reading. Each has its own cap per run and keeps its own order:
+
+| Hub | What it takes | Cap |
+|---|---|---|
+| Hacker News | stories from the last 48 hours with at least 100 points, most points first | 15 |
+| Lobsters | the 25 hottest stories, with their tags | 10 |
+| Hugging Face daily papers | AI papers with at least 10 upvotes, most upvotes first | 8 |
+| arXiv | the newest papers in the registry's eight science categories, two per category, from one API call | 7 |
+
+Papers are graded on their abstract. arxiv.org bars its HTML pages to crawlers and asks for 15 seconds between
+requests, so its pages are never fetched; the reader opens the abstract page. Any arXiv link (abstract or PDF, any
+version) counts as the same paper. Hubs skip the `--days` window: they pick recent items themselves, and arXiv lists
+Friday's papers after the weekend. `memex daily --feed hubs` reads only the hubs.
+
 ## How an article is graded
 
 One `claude -p` call per article ([`summarize/grade.py`](src/memex/summarize/grade.py)) returns its domain and up to three
@@ -94,7 +113,7 @@ two-line summary (for picking the day's ten, phase 3).
 | `src/memex/db/migrate.py` | applies `../supabase/migrations`, recording each in the Supabase CLI's history table |
 | `src/memex/db/legacy.py` | the one-time import of the old pipeline's database |
 | `src/memex/parse/` | URL canonicalisation, HTML to text, links, paywall and redirect handling |
-| `src/memex/sources/` | the seed registry; RSS, sitemap, listing-page, EDGAR and NITI adapters; full-text fetching |
+| `src/memex/sources/` | the seed registry and the hubs; RSS, sitemap, listing-page, hub, EDGAR and NITI adapters; full-text fetching |
 | `src/memex/summarize/` | the locked-down `claude -p` backend, the prompt, the grading call, the admission rule and the number check |
 | `tests/` | unit tests, with no network and no model calls; the Postgres ones need `TEST_DATABASE_URL` |
 | `evals/` | the model-choice and domain-gate evals and their results |

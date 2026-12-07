@@ -26,6 +26,7 @@ from memex.schemas import Document, Grade
 from memex.sources.article import ensure_full_text
 from memex.sources.registry import Source, by_feed
 from memex.sources.rss import FeedEntry, entry_to_document, fetch_entries
+from memex.sources.hubs import fetch_hub
 from memex.sources.pagepoll import fetch_page_entries
 from memex.sources.sitemap import fetch_sitemap_entries
 
@@ -217,6 +218,7 @@ def run_feed(
     fetch: Callable[[str], list[FeedEntry]] = fetch_entries,
     fetch_sitemap: Callable[[Source, PoolStore, datetime], list[FeedEntry]] = fetch_sitemap_entries,
     fetch_page: Callable[[Source, PoolStore, datetime], list[FeedEntry]] = fetch_page_entries,
+    fetch_hub: Callable[[Source, PoolStore, datetime], list[FeedEntry]] = fetch_hub,
     ensure: Callable[[Document], tuple[Document | None, str]] = ensure_full_text,
     grade: Callable[[Document], Grade] = grade_article,
     embed: embeddings.Embed | None = None,
@@ -232,10 +234,12 @@ def run_feed(
 
     pending: list[tuple[Source, list[FeedEntry]]] = []
     dormant: list[tuple[Source, list[FeedEntry]]] = []
-    for src in (sources if sources is not None else [s for s in by_feed(feed, usable_only=True) if s.kind in ("rss", "sitemap", "page")]):
+    readable = ("rss", "sitemap", "page", "hub")
+    for src in (sources if sources is not None else [s for s in by_feed(feed, usable_only=True) if s.kind in readable]):
         try:
             entries = (fetch_sitemap(src, store, now) if src.kind == "sitemap"
-                       else fetch_page(src, store, now) if src.kind == "page" else fetch(src.url))
+                       else fetch_page(src, store, now) if src.kind == "page"
+                       else fetch_hub(src, store, now) if src.kind == "hub" else fetch(src.url))
         except Exception as ex:  # one broken feed must not stop the run
             report.feed_errors.append((src.id, f"{type(ex).__name__}: {str(ex)[:80]}"))
             continue
@@ -245,7 +249,8 @@ def run_feed(
             dormant.append((src, entries))  # decided from the feed itself, so a blog that starts posting again leaves the archive
             report.dormant.append(src.id)
             continue
-        fresh =[e for e in entries if e.link and (e.date is None or e.date >= cutoff)]
+        # A hub picks recent items itself, and arXiv lists Friday's papers after the weekend, so the window is not applied.
+        fresh = [e for e in entries if e.link and (src.kind == "hub" or e.date is None or e.date >= cutoff)]
         report.entries_in_window += len(fresh)
         if src.kind in WATCHED:
             new = fresh if refresh else [e for e in fresh if _page_changed(store, e)]
@@ -261,10 +266,12 @@ def run_feed(
             _final_skip(store, report, src, e, url_key(e.link), "outside_domains")
     candidates: list[tuple[Source, FeedEntry]] = []
     for src, new in pending:
-        new = sorted((e for e in new if e.link not in stopped), key=lambda e: e.date or datetime.min.replace(tzinfo=timezone.utc),
-                     reverse=True)
-        report.over_cap += max(0, len(new) - per_source_cap)  # not marked seen: picked up on a later run
-        candidates += [(src, e) for e in new[:per_source_cap]]
+        new = [e for e in new if e.link not in stopped]
+        if src.kind != "hub":  # a hub lists its best first (points, upvotes); everything else goes newest first
+            new.sort(key=lambda e: e.date or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
+        cap = src.cap or per_source_cap
+        report.over_cap += max(0, len(new) - cap)  # not marked seen: picked up on a later run
+        candidates += [(src, e) for e in new[:cap]]
     candidates.sort(key=lambda p: p[1].date or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
     report.over_cap += max(0, len(candidates) - max_docs)
     candidates = candidates[:max_docs]
@@ -287,6 +294,9 @@ def run_feed(
             store.mark_seen(key, src.id, entry.link, entry.title, "skipped:paywalled")
             if watched:
                 store.set_page_state(key, lastmod, None)
+            continue
+        if not doc.full_text and src.no_fetch:  # a paper with too short an abstract; its page is never fetched
+            _final_skip(store, report, src, entry, key, "too_short")
             continue
         if not doc.full_text:
             doc, why = ensure(doc)
@@ -320,7 +330,8 @@ def run_feed(
         reason = admit(item)
         unverified = unverified_numbers(doc.body_text, f"{item.summary_2_lines} {item.why_it_matters}")
         store.save_article(url_key=key, grade=item, published=doc.published.isoformat() if doc.published else None,
-                           unverified=unverified, state="rejected" if reason else "admitted", reason=reason, via="seed",
+                           unverified=unverified, state="rejected" if reason else "admitted", reason=reason,
+                           via=src.id if src.kind == "hub" else "seed",
                            title_vec=title_vec, embedding=screen.article_vector(item))
         store.mark_seen(key, src.id, doc.url, doc.title, f"rejected:{reason}" if reason else "graded")  # final either way
         if reason:

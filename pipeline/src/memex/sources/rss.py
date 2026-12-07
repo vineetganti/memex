@@ -23,6 +23,7 @@ CONTENT = "{http://purl.org/rss/1.0/modules/content/}encoded"
 DC_DATE = "{http://purl.org/dc/elements/1.1/}date"
 RSS1 = "{http://purl.org/rss/1.0/}"
 FULL_TEXT_MIN_CHARS = 1500  # shorter bodies are treated as a summary, so the article page must be fetched for polishing
+NO_FETCH_MIN_CHARS = 300  # a no_fetch source (paper abstracts) is graded on its own text, if it has at least this much
 
 
 @dataclass
@@ -106,5 +107,6 @@ def entry_to_document(source: Source, entry: FeedEntry, resolve: Resolver = reso
     return Document(
         id=f"{source.id}:{hashlib.sha1(url.encode()).hexdigest()[:12]}",
         source_id=source.id, source_type="rss", title=entry.title, url=url, published=entry.date,
-        body_text=text, links=extract_links(entry.body_html, resolve), full_text=len(text) >= FULL_TEXT_MIN_CHARS,
+        body_text=text, links=extract_links(entry.body_html, resolve),
+        full_text=len(text) >= (NO_FETCH_MIN_CHARS if source.no_fetch else FULL_TEXT_MIN_CHARS),
     )
