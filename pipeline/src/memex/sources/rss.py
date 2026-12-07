@@ -44,7 +44,10 @@ def parse_date(text: str | None) -> datetime | None:
         try:
             d = datetime.fromisoformat(text.replace("Z", "+00:00"))
         except ValueError:
-            return None
+            try:
+                d = datetime.strptime(text, "%d %b, %Y %z")  # SEBI writes "07 Dec, 2026 +0530"
+            except ValueError:
+                return None
     return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
 
 

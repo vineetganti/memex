@@ -124,6 +124,12 @@ def primary_document_url(index_html: str, form: str, base: str) -> str | None:
     return None
 
 
+def filing_title(filing: Filing, company: dict) -> str:
+    """'S-1: SunPower Inc. (Semiconductors & Related Devices)'. Two companies' titles stay well under the near-duplicate
+    threshold; an amendment (S-1/A) of a filing already read is caught as one."""
+    return f"{filing.form}: {filing.company} ({company.get('sic_description') or 'unknown industry'})"
+
+
 def filing_to_document(client: httpx.Client, filing: Filing, company: dict) -> tuple[Document | None, str]:
     time.sleep(PAUSE_S)
     idx = client.get(filing.index_url)
@@ -142,9 +148,8 @@ def filing_to_document(client: httpx.Client, filing: Filing, company: dict) -> t
     text = html_to_text(data.decode("utf-8", errors="replace"))
     if len(text) < 500:
         return None, "no_text"
-    label = company.get("sic_description") or "unknown industry"
     return Document(
         id=f"edgar:{hashlib.sha1(filing.accession.encode()).hexdigest()[:12]}", source_id="edgar", source_type="page",
-        title=f"{filing.form}: {filing.company} ({label})", url=doc_url,
+        title=filing_title(filing, company), url=doc_url,
         published=filing.updated or datetime.now(timezone.utc), body_text=text, full_text=True,
     ), f"ok ({len(data)//1024} KB read)"

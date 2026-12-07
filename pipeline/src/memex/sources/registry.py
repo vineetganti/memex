@@ -1,8 +1,9 @@
 """Source registry: every place content comes from, and which public feed it belongs to.
 
-This is the seed list for the shared pool: the daily run reads the usable rss, sitemap, page and hub sources. Hubs
-(sources/hubs.py) are places where other readers already picked what is worth reading: Hacker News, Lobsters and paper
-lists. `section` splits a feed into labelled groups. Engineering sources come from engineering_feeds.json (verified by
+This is the seed list for the shared pool: the daily run reads the usable rss, sitemap, page, hub and adapter sources.
+Hubs (sources/hubs.py) are places where other readers already picked what is worth reading: Hacker News, Lobsters and
+paper lists. Adapters (sources/adapters.py) read sources whose documents are not web pages: NITI's PDF reports and
+EDGAR's filings. `section` splits a feed into labelled groups. Engineering sources come from engineering_feeds.json (verified by
 scripts/probe_feeds.py). Email sources are records of the old newsletter setup and are never fetched; planned
 sources are not built yet.
 """
@@ -15,7 +16,7 @@ FEEDS: dict[str, str] = {
     "engineering": "Engineering and AI labs",
     "tech": "Tech",
     "markets": "Markets and economy",
-    "regulation": "Regulation (India)",
+    "regulation": "Policy and regulation",
     "world": "World",
     "science": "Science and research",
     "aerospace-defence": "Aerospace and defence",
@@ -36,7 +37,7 @@ class Source:
     id: str
     name: str
     feed: str  # key of FEEDS
-    kind: str  # rss | email | page | none
+    kind: str  # rss | sitemap | page | hub | adapter | email | none
     url: str  # feed url, sender entry (email), or page url
     section: str = ""
     status: str = "planned"  # verified | candidate | no_feed | planned | parked
@@ -71,21 +72,64 @@ EMAIL_AND_PLANNED: list[Source] = [
     Source("finshots", "Finshots", "markets", "email", "morning@finshots.in", status="verified"),
     Source("nytimes", "New York Times", "world", "email", "@nytimes.com", status="verified"),
     Source("hindu-epaper", "The Hindu ePaper", "world", "email", "updates@epth.hindugroup.org.in", status="parked", note="email has no articles, only tracked links to a likely login-gated e-paper"),
-    # Planned primary sources (see docs/sources.md)
-    Source("sebi", "SEBI circulars, master circulars, regulations", "regulation", "page", "https://www.sebi.gov.in/sebiweb/home/HomeAction.do?doListing=yes&sid=1&ssid=7&smid=0", status="planned"),
-    Source("rbi", "RBI press releases, notifications, speeches", "regulation", "rss", "https://rbi.org.in/Scripts/rss.aspx", status="planned"),
-    Source("fed", "US Federal Reserve", "markets", "rss", "https://www.federalreserve.gov/feeds/feeds.htm", status="planned"),
-    Source("eia", "US EIA", "markets", "rss", "https://www.eia.gov/tools/rssfeeds/", status="planned"),
-    Source("edgar", "SEC EDGAR (S-1, 8-K, 10-K by SIC code)", "markets", "rss",
-           "https://www.sec.gov/cgi-bin/browse-edgar?action=getcurrent&type=S-1&company=&dateb=&owner=include&start=0&count=10&output=atom",
-           status="verified", note="adapter built and run end to end 2026-11-02 (sources/edgar.py): new S-1s, SIC energy/tech filter, main document. Polish sees only the first ~40k chars of a filing"),
-    Source("niti", "NITI Aayog division reports", "regulation", "page", "https://www.niti.gov.in/publications/division-reports",
-           status="verified", note="adapter built and run end to end 2026-11-02 (sources/niti.py): listing, PDF download, text extraction. Old /publications URL is a 404"),
     # Checked 2026-11-02 and NOT ingestible with plain requests (captcha or JavaScript-only); captchas are not bypassed
     Source("cppp", "CPPP tenders (eprocure.gov.in/cppp)", "regulation", "none", "https://eprocure.gov.in/cppp/", status="no_feed", note="JavaScript-only app shell, no data in the HTML"),
     Source("gem", "GeM tenders", "regulation", "none", "https://gem.gov.in/", status="no_feed", note="captcha; email alerts need an Aadhaar and PAN account (user's call)"),
     Source("google-patents", "Google Patents", "tech", "none", "https://patents.google.com/", status="no_feed", note="JavaScript shell, no data in the HTML, no official API known"),
     Source("ipindia", "India Patent Office public search", "tech", "none", "https://iprsearch.ipindia.gov.in/PublicSearch/", status="no_feed", note="captcha"),
+]
+
+# Markets and policy, probed 2026-12-08 with one request each (docs/sources.md lists the ones left out and why).
+MARKETS_AND_POLICY: list[Source] = [
+    Source("finshots-rss", "Finshots", "markets", "rss", "https://finshots.in/rss/", "india", "verified",
+           note="daily explainer on Indian business and markets, full text; 15 in 30 days"),
+    Source("zerodha-zconnect", "Zerodha Z-Connect", "markets", "rss", "https://zerodha.com/z-connect/feed", "india", "verified",
+           note="a broker's blog on market structure and rules, full text; 4 in 30 days"),
+    Source("livemint-markets", "Mint markets", "markets", "rss", "https://www.livemint.com/rss/markets", "india", "candidate",
+           note="news, short summaries; paywalled articles are skipped"),
+    Source("et-markets", "Economic Times markets", "markets", "rss", "https://economictimes.indiatimes.com/markets/rssfeeds/1977021501.cms",
+           "india", "candidate", note="high-volume news, short summaries"),
+    Source("bs-markets", "Business Standard markets", "markets", "rss", "https://www.business-standard.com/rss/markets-106.rss", "india",
+           "candidate", note="news, short summaries; many articles paywalled"),
+    Source("fed-monetary", "Federal Reserve monetary policy", "markets", "rss", "https://www.federalreserve.gov/feeds/press_monetary.xml",
+           "macro", "verified", note="FOMC statements and minutes; the all-press feed is mostly bank approvals"),
+    Source("fed-feds-notes", "FEDS Notes (Federal Reserve)", "markets", "rss", "https://www.federalreserve.gov/feeds/feds_notes.xml", "macro",
+           "verified", note="short research notes; 9 in 30 days"),
+    Source("fed-speeches", "Federal Reserve speeches", "markets", "rss", "https://www.federalreserve.gov/feeds/speeches.xml", "macro",
+           "candidate", note="12 in 30 days, titles only"),
+    Source("liberty-street", "Liberty Street Economics (New York Fed)", "markets", "rss", "https://libertystreeteconomics.newyorkfed.org/feed/",
+           "macro", "verified", note="research blog, full text; 7 in 30 days"),
+    Source("ecb-blog", "ECB blog", "markets", "rss", "https://www.ecb.europa.eu/rss/blog.html", "macro", "verified",
+           note="titles only, the page is fetched; 6 in 30 days"),
+    Source("noahpinion", "Noahpinion", "markets", "rss", "https://www.noahpinion.blog/feed", "macro", "verified",
+           note="economics commentary on Substack, full text; paywalled posts are skipped"),
+    Source("eia-today", "EIA Today in Energy", "markets", "rss", "https://www.eia.gov/rss/todayinenergy.xml", "energy", "verified",
+           note="short data-driven energy analyses; 13 in 30 days"),
+    Source("carbon-brief", "Carbon Brief", "markets", "rss", "https://www.carbonbrief.org/feed", "energy", "verified",
+           note="climate and energy analysis, full text; climate science alone is outside the domains"),
+    Source("canary-media", "Canary Media", "markets", "rss", "https://www.canarymedia.com/rss.rss", "energy", "candidate",
+           note="clean-energy news, summaries; 57 in 30 days"),
+    Source("sebi", "SEBI", "regulation", "rss", "https://www.sebi.gov.in/sebirss.xml", "india", "candidate",
+           include=("/legal/", "/media-and-notifications/press-releases/", "/reports-and-statistics/"),
+           note="about 30 items a day, mostly recovery notices, orders and appeals: only circulars, regulations, press releases and reports are kept"),
+    Source("rbi-notifications", "RBI notifications", "regulation", "rss", "https://www.rbi.org.in/notifications_rss.xml", "india", "parked",
+           note="answered once, then 418 Unauthorised Access, as RBI's press release, speech and publication feeds and its robots.txt "
+                "do: a firewall against automated readers; not evaded"),
+    # Read by modules of their own (sources/adapters.py), since their documents are not web pages
+    Source("niti", "NITI Aayog division reports", "regulation", "adapter", "https://www.niti.gov.in/publications/division-reports",
+           "india", "verified", cap=2,
+           note="sources/niti.py: the listing's PDFs, dated by month only, at most 80 pages read; built and run end to end 2026-11-02"),
+    Source("edgar", "SEC EDGAR new S-1 filings (energy and tech)", "markets", "adapter",
+           "https://www.sec.gov/cgi-bin/browse-edgar?action=getcurrent&type=S-1&company=&dateb=&owner=include&start=0&count=40&output=atom",
+           "filings", "verified",
+           note="sources/edgar.py: the newest 40 S-1s, kept when the company's SIC code is energy or tech; the start of the main "
+                "document is graded. Reads nothing until SEC_CONTACT is set (the SEC wants a contact in every request)"),
+    Source("medianama", "MediaNama", "regulation", "rss", "https://www.medianama.com/feed/", "tech-policy", "verified",
+           note="Indian tech policy; some articles paywalled"),
+    Source("eff", "EFF Deeplinks", "regulation", "rss", "https://www.eff.org/rss/updates.xml", "tech-policy", "verified",
+           note="digital rights and tech policy, full text; 33 in 30 days"),
+    Source("stratechery", "Stratechery", "tech", "rss", "https://stratechery.com/feed/", "strategy", "candidate",
+           note="tech strategy; the free weekly articles (subscriber updates are paywalled)"),
 ]
 
 # Science and research feeds, probed once each on 2026-11-03 (scripts/probe_feeds.py style; results in docs/sources.md).
@@ -220,7 +264,7 @@ HUBS: list[Source] = [
            note="the newest papers in ARXIV_CATEGORIES, two per category, from one API call"),
 ]
 
-SOURCES: list[Source] = _engineering() + EMAIL_AND_PLANNED + _science() + AEROSPACE_DEFENCE + HUBS
+SOURCES: list[Source] = _engineering() + EMAIL_AND_PLANNED + MARKETS_AND_POLICY + _science() + AEROSPACE_DEFENCE + HUBS
 
 
 def by_feed(feed: str, *, usable_only: bool = False) -> list[Source]:

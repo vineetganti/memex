@@ -109,6 +109,14 @@ def test_numbers_check_and_near_duplicate_titles(tmp_path):
     assert unverified_numbers("cut by 42 percent in 2026-07", "fell 42% since 2026-07-01 and 7 times") == ["7"]
 
 
+def test_a_feed_with_include_prefixes_keeps_only_those_paths(tmp_path):
+    sebi = Source("sebi", "SEBI", "regulation", "rss", "https://sebi.dev/feed", include=("/legal/",))
+    feeds = {sebi.url: [entry("legal/circulars/c1", host="sebi.dev"), entry("enforcement/recovery/r1", host="sebi.dev")]}
+    rep = run_feed(store=Store(tmp_path / "t.sqlite"), sources=[sebi], now=NOW, fetch=lambda u: feeds[u], grade=fake_grade(),
+                   log=lambda m: None)
+    assert [f.item.url for f in rep.items] == ["https://sebi.dev/legal/circulars/c1"] and rep.entries_in_window == 1
+
+
 def test_rounding_is_supported_but_conversions_and_date_digits_are_not():
     assert unverified_numbers("speeds 73.3 and 126.9 tokens/s, 105.3 on 2K", "from about 73 to roughly 105-127 tokens/s") == []
     assert unverified_numbers("the offer is $9,800,000", "worth 9.8 million") == ["9.8"]  # unit conversion still flagged

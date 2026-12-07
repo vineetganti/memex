@@ -51,8 +51,14 @@ memex import OLD_DB                 copy the old pipeline's SQLite database into
 
 ## Where articles come from
 
-- **Seed feeds** ([`sources/registry.py`](src/memex/sources/registry.py)): about 100 blogs, journals and news sites in
-  the owner's domains, read by RSS, sitemap or listing page. A run takes at most `--cap` new posts from each.
+- **Seed feeds** ([`sources/registry.py`](src/memex/sources/registry.py)): about 120 blogs, journals, news sites and
+  official sources in the owner's domains, read by RSS, sitemap or listing page. A run takes at most `--cap` new posts
+  from each. Markets and policy bring Indian markets news, the Federal Reserve, the ECB, the EIA, SEBI and tech-policy
+  sites; [`docs/sources.md`](docs/sources.md) lists what was probed and what was left out, and why.
+- **Adapters** ([`sources/adapters.py`](src/memex/sources/adapters.py)): sources whose documents are not web pages.
+  NITI Aayog's reports are read from their PDFs, at most 2 a run, and new SEC S-1 filings from energy and tech companies
+  from their main document. EDGAR reads nothing until `SEC_CONTACT` is set in `.env`, because the SEC asks every client
+  to name a contact. Adapters skip the `--days` window, since NITI dates a report by its month only.
 - **Hubs** ([`sources/hubs.py`](src/memex/sources/hubs.py)): places where other readers already picked what is worth
   reading. Each has its own cap per run and keeps its own order:
 
@@ -113,7 +119,7 @@ two-line summary (for picking the day's ten, phase 3).
 | `src/memex/db/migrate.py` | applies `../supabase/migrations`, recording each in the Supabase CLI's history table |
 | `src/memex/db/legacy.py` | the one-time import of the old pipeline's database |
 | `src/memex/parse/` | URL canonicalisation, HTML to text, links, paywall and redirect handling |
-| `src/memex/sources/` | the seed registry and the hubs; RSS, sitemap, listing-page, hub, EDGAR and NITI adapters; full-text fetching |
+| `src/memex/sources/` | the seed registry; RSS, sitemap, listing-page and hub readers; the NITI and EDGAR adapters (`adapters.py`); full-text fetching |
 | `src/memex/summarize/` | the locked-down `claude -p` backend, the prompt, the grading call, the admission rule and the number check |
 | `tests/` | unit tests, with no network and no model calls; the Postgres ones need `TEST_DATABASE_URL` |
 | `evals/` | the model-choice and domain-gate evals and their results |

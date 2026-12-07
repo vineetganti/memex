@@ -275,3 +275,49 @@ Feed name `aerospace-defence` (`nb daily --feed aerospace-defence`). Registry: `
 - Pages without a `lastmod` are never picked up once seen; sites without a sitemap use the listing-page poll (`kind="page"`), which is new-only because a listing carries no dates.
 - Saab's `/newsroom/` also includes press kits and archive pages; relevance triage has to handle that.
 - The model used for triage and polish is now **sonnet** (roughly 20 times Haiku's price per token, see build log Entry 26.6). Items already stored were scored by haiku, so the model's scores before and after 2026-11-03 are not directly comparable; avoid `nb daily --refresh` and read `nb eval` with that in mind.
+
+
+---
+
+# Addendum (2026-12-08): markets and policy, and NITI and EDGAR in the daily run
+
+One request per feed, honest User-Agent, no firewall or captcha bypass. Registry: `MARKETS_AND_POLICY` in `sources/registry.py`. `memex daily --feed markets` and `--feed regulation` read them; the hubs (Hacker News, Lobsters, Hugging Face papers, arXiv) are a feed of their own, described in the pipeline README. The arXiv question above is settled: the arXiv API answers one call for all the science categories, and the empty category feeds are retired.
+
+## Markets and economy (`markets`)
+| Section | Read | Left out, and why |
+|---|---|---|
+| India | Finshots and Zerodha Z-Connect (full text); Mint, Economic Times and Business Standard markets (candidates: short summaries, Mint and Business Standard partly paywalled) | Capitalmind redirects to its paid site and has posted nothing since 2025-08; Moneycontrol's feed stopped in 2024; Ideas for India answers 404 |
+| Macro | Federal Reserve monetary policy (`press_monetary.xml`: the all-press feed is mostly bank approvals), FEDS Notes, Fed speeches (candidate: titles only), Liberty Street Economics, the ECB blog, Noahpinion | IMF answers 403; BIS speeches (about 50 a month, mostly routine); BIS research (dormant); Marginal Revolution (mostly link posts) |
+| Energy | EIA Today in Energy, Carbon Brief, Canary Media (candidate: 57 posts in 30 days) | EIA press releases (about one a month) |
+| Filings | New SEC S-1 filings from energy and tech companies (adapter, below) | |
+
+First read (2026-12-08, 7-day window, no model calls): 15 feeds, 168 entries; the domain gate stopped 4, and the per-source caps left 47.
+
+## Policy and regulation (`regulation`)
+| Section | Read | Left out, and why |
+|---|---|---|
+| India | SEBI (RSS), NITI Aayog reports (adapter, below) | RBI: its notifications feed answered once, then 418 "Unauthorised Access", as its press release, speech and publication feeds and its robots.txt do. That is a firewall against automated readers, so RBI is parked, not evaded. PIB redirects to its Hindi site. IFF answers 404 |
+| Tech policy | MediaNama, EFF Deeplinks | Techdirt and Lawfare answer 403 |
+
+- **SEBI** lists about 30 items a day, most of them recovery notices, orders and appeals. The source keeps only paths under `/legal/`, `/media-and-notifications/press-releases/` and `/reports-and-statistics/` (circulars, regulations, press releases, reports); a feed's `include` prefixes now work for RSS as well as sitemaps. Appeal PDFs carry a doubled host in their links and fall outside those paths. SEBI writes dates as `08 Dec, 2026 +0530`, which the date parser now reads.
+
+## NITI and EDGAR join the daily run (`sources/adapters.py`)
+The 2026-11-03 status table above said both adapters existed but the daily run never called them; NITI even failed as a listing-page source. They are now sources of kind `adapter`: each lists entries like a feed, then builds the document itself (a PDF's text, a filing's main document), since the article fetcher reads only web pages. The date window does not apply to them, because NITI dates a report by its month only; a report is new until it has been handled once.
+
+| Source | How it is read | First run (2026-12-08, stand-in grader, temporary database) |
+|---|---|---|
+| NITI Aayog division reports | The listing's PDFs, newest first, at most 2 a run (cap), up to 80 pages each. A scanned PDF with no text layer is skipped for good; a server error is tried again next run | 10 reports on the listing (July to December 2026). The domain gate stopped one, a compendium on hunger and malnutrition; the two newest left were read from their PDFs; the other 7 wait for later runs |
+| SEC EDGAR | The newest 40 S-1 filings, kept when the company's SIC code is energy or tech (one lookup per company, cached); the start of the main document is graded. Titled `S-1: company (industry)` | Not run: the SEC asks every client to name a contact in its User-Agent, and `SEC_CONTACT` is not set here, so the run reports that and sends nothing |
+
+- The EDGAR title format was checked with the local model: two different companies' titles reach at most 0.80 similarity, under the near-duplicate threshold (0.92), and an amendment (S-1/A) of a filing already read reaches 0.99, so it is caught as a near-duplicate.
+
+## Status of the primary sources (replaces the 2026-11-03 table)
+| Source | Read by the daily run? |
+|---|---|
+| RBI | No: firewall (418), parked |
+| Federal Reserve | Yes: monetary policy, FEDS Notes, speeches |
+| US EIA | Yes: Today in Energy |
+| SEBI | Yes: RSS with path filters |
+| NITI Aayog | Yes: adapter, 2 reports a run |
+| SEC EDGAR | Yes, once `SEC_CONTACT` is set |
+| PIB | No: redirects to the Hindi site |

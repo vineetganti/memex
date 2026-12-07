@@ -2,7 +2,7 @@ import pytest
 
 from memex.schemas import Document
 from memex.sources.registry import Source
-from memex.sources.rss import FeedEntry, entry_to_document, looks_paywalled, parse_feed
+from memex.sources.rss import FeedEntry, entry_to_document, looks_paywalled, parse_date, parse_feed
 from memex.summarize.backend import LLMResult
 from memex.summarize.grade import grade_article
 
@@ -83,3 +83,9 @@ def test_rss_1_0_items_are_read_even_though_they_sit_in_another_namespace():
 def test_a_lowercase_pubdate_tag_still_gives_a_date():
     _, entries = parse_feed(LOWERCASE_DATE_FEED)
     assert entries[0].date is not None and entries[0].date.month == 11
+
+
+def test_sebis_date_without_a_time_still_parses():
+    d = parse_date("07 Dec, 2026 +0530")
+    assert d is not None and (d.year, d.month, d.day) == (2026, 12, 7) and d.utcoffset().total_seconds() == 5.5 * 3600
+    assert parse_date("not a date") is None

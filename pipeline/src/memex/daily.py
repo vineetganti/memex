@@ -13,6 +13,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Callable
+from urllib.parse import urlsplit
 
 import numpy as np
 from pydantic import ValidationError
@@ -23,18 +24,22 @@ from memex.db.store import PoolStore, open_store
 from memex.embeddings import DomainGate, TitleIndex, article_text, gate_text
 from memex.parse.canonicalize import canonicalize
 from memex.schemas import Document, Grade
+from memex.sources.adapters import Adapter, open_adapter
 from memex.sources.article import ensure_full_text
-from memex.sources.registry import Source, by_feed
-from memex.sources.rss import FeedEntry, entry_to_document, fetch_entries
 from memex.sources.hubs import fetch_hub
 from memex.sources.pagepoll import fetch_page_entries
-from memex.sources.sitemap import fetch_sitemap_entries
-
-WATCHED = ("sitemap", "page")  # kinds with no feed: pages are named by a sitemap or a listing page, then hash-gated
+from memex.sources.registry import Source, by_feed
+from memex.sources.rss import FeedEntry, entry_to_document, fetch_entries
+from memex.sources.sitemap import fetch_sitemap_entries, include_prefixes
 from memex.summarize.backend import LLMError
 from memex.summarize.checks import unverified_numbers
 from memex.summarize.grade import admit, grade_article
 
+READABLE = ("rss", "sitemap", "page", "hub", "adapter")
+WATCHED = ("sitemap", "page")  # kinds with no feed: pages are named by a sitemap or a listing page, then hash-gated
+# Kinds that say themselves what is new, so the date window is not applied: a hub picks recent items (and arXiv lists
+# Friday's papers after the weekend), and an adapter's NITI reports are dated only by their month.
+NO_WINDOW = ("hub", "adapter")
 CONFIDENCE_RANK = {"high": 2, "medium": 1, "low": 0}
 TRANSIENT = {"blocked", "error"}  # retried next run; everything else is a final decision
 DORMANT_DAYS = 90  # a feed whose newest post is older than this is dormant: its old posts rotate through the archive section
@@ -219,6 +224,7 @@ def run_feed(
     fetch_sitemap: Callable[[Source, PoolStore, datetime], list[FeedEntry]] = fetch_sitemap_entries,
     fetch_page: Callable[[Source, PoolStore, datetime], list[FeedEntry]] = fetch_page_entries,
     fetch_hub: Callable[[Source, PoolStore, datetime], list[FeedEntry]] = fetch_hub,
+    open_adapter: Callable[[Source], Adapter] = open_adapter,
     ensure: Callable[[Document], tuple[Document | None, str]] = ensure_full_text,
     grade: Callable[[Document], Grade] = grade_article,
     embed: embeddings.Embed | None = None,
@@ -234,23 +240,29 @@ def run_feed(
 
     pending: list[tuple[Source, list[FeedEntry]]] = []
     dormant: list[tuple[Source, list[FeedEntry]]] = []
-    readable = ("rss", "sitemap", "page", "hub")
-    for src in (sources if sources is not None else [s for s in by_feed(feed, usable_only=True) if s.kind in readable]):
+    adapters: dict[str, Adapter] = {}  # they build their own documents in the second loop
+    for src in (sources if sources is not None else [s for s in by_feed(feed, usable_only=True) if s.kind in READABLE]):
         try:
-            entries = (fetch_sitemap(src, store, now) if src.kind == "sitemap"
-                       else fetch_page(src, store, now) if src.kind == "page"
-                       else fetch_hub(src, store, now) if src.kind == "hub" else fetch(src.url))
+            if src.kind == "adapter":
+                adapters[src.id] = open_adapter(src)
+                entries = adapters[src.id].entries()
+            else:
+                entries = (fetch_sitemap(src, store, now) if src.kind == "sitemap"
+                           else fetch_page(src, store, now) if src.kind == "page"
+                           else fetch_hub(src, store, now) if src.kind == "hub" else fetch(src.url))
         except Exception as ex:  # one broken feed must not stop the run
             report.feed_errors.append((src.id, f"{type(ex).__name__}: {str(ex)[:80]}"))
             continue
         report.sources_ok += 1
+        if src.kind == "rss" and src.include:  # a feed that mixes what is worth reading with notices (SEBI)
+            prefixes = include_prefixes(src.include, now)
+            entries = [e for e in entries if urlsplit(e.link).path.startswith(prefixes)]
         dated = [e.date for e in entries if e.date]
         if src.kind == "rss" and dated and max(dated) < now - timedelta(days=DORMANT_DAYS):
             dormant.append((src, entries))  # decided from the feed itself, so a blog that starts posting again leaves the archive
             report.dormant.append(src.id)
             continue
-        # A hub picks recent items itself, and arXiv lists Friday's papers after the weekend, so the window is not applied.
-        fresh = [e for e in entries if e.link and (src.kind == "hub" or e.date is None or e.date >= cutoff)]
+        fresh = [e for e in entries if e.link and (src.kind in NO_WINDOW or e.date is None or e.date >= cutoff)]
         report.entries_in_window += len(fresh)
         if src.kind in WATCHED:
             new = fresh if refresh else [e for e in fresh if _page_changed(store, e)]
@@ -288,25 +300,19 @@ def run_feed(
             if earlier:
                 _final_skip(store, report, src, entry, key, "near_duplicate")
                 continue
-        doc = entry_to_document(src, entry)
+        if src.kind == "adapter":  # a report's PDF or a filing: read by the source's own module, never as a page
+            doc, why = adapters[src.id].document(entry)
+        else:
+            doc, why = entry_to_document(src, entry), "paywalled"
+            if doc is not None and not doc.full_text:  # a teaser: fetch the page, unless the source's pages are never
+                doc, why = (None, "too_short") if src.no_fetch else ensure(doc)  # fetched (a paper's abstract was too short)
         if doc is None:
-            report.skipped["paywalled"] += 1
-            store.mark_seen(key, src.id, entry.link, entry.title, "skipped:paywalled")
-            if watched:
-                store.set_page_state(key, lastmod, None)
+            report.skipped[why] += 1
+            if why not in TRANSIENT:
+                store.mark_seen(key, src.id, entry.link, entry.title, f"skipped:{why}")
+                if watched:
+                    store.set_page_state(key, lastmod, None)  # final: not looked at again until the page is updated
             continue
-        if not doc.full_text and src.no_fetch:  # a paper with too short an abstract; its page is never fetched
-            _final_skip(store, report, src, entry, key, "too_short")
-            continue
-        if not doc.full_text:
-            doc, why = ensure(doc)
-            if doc is None:
-                report.skipped[why] += 1
-                if why not in TRANSIENT:
-                    store.mark_seen(key, src.id, entry.link, entry.title, f"skipped:{why}")
-                    if watched:
-                        store.set_page_state(key, lastmod, None)  # final: not looked at again until the page is updated
-                continue
         text_hash = hashlib.sha1(doc.body_text.encode()).hexdigest()
         if watched:
             old = store.page_state(key)
