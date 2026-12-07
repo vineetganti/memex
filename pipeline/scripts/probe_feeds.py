@@ -9,9 +9,9 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 
-from newsletter_brief.config import ROOT
-from newsletter_brief.sources.engineering_blogs import CANDIDATES
-from newsletter_brief.sources.rss import parse_feed
+from memex.config import ROOT
+from memex.sources.engineering_blogs import CANDIDATES
+from memex.sources.rss import parse_feed
 
 UA = "newsletter-brief/0.1 (personal feed reader)"
 

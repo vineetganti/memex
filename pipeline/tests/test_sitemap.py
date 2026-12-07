@@ -1,13 +1,13 @@
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 
 import httpx
 import pytest
 
-from newsletter_brief.daily import run_feed, url_key
-from newsletter_brief.db.store import Store
-from newsletter_brief.sources.registry import SOURCES, Source, by_feed
-from newsletter_brief.sources.rss import FeedEntry
-from newsletter_brief.sources.sitemap import fetch_sitemap_entries, include_prefixes, parse_sitemap
+from memex.daily import run_feed, url_key
+from memex.db.store import Store
+from memex.sources.registry import SOURCES, Source, by_feed
+from memex.sources.rss import FeedEntry
+from memex.sources.sitemap import fetch_sitemap_entries, include_prefixes, parse_sitemap
 
 from tests.test_daily import NOW, fake_triage
 

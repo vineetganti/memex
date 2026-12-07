@@ -1,4 +1,4 @@
-from newsletter_brief.sources.registry import ENGINEERING_SECTIONS, FEEDS, SOURCES, by_feed
+from memex.sources.registry import ENGINEERING_SECTIONS, FEEDS, SOURCES, by_feed
 
 
 def test_ids_unique_and_feeds_valid():

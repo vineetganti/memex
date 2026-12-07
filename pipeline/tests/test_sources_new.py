@@ -3,8 +3,8 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from newsletter_brief.schemas import Document
-from newsletter_brief.sources import article, edgar, niti
+from memex.schemas import Document
+from memex.sources import article, edgar, niti
 
 # ---------------- article fetch ----------------
 PARAS = "".join(f"<p>Paragraph {i}: engineers measured the system under load number {i * 7} and found that caching "

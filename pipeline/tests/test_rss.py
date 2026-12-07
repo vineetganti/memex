@@ -1,10 +1,10 @@
 import pytest
 
-from newsletter_brief.schemas import Document
-from newsletter_brief.sources.registry import Source
-from newsletter_brief.sources.rss import FeedEntry, entry_to_document, looks_paywalled, parse_feed
-from newsletter_brief.summarize.backend import LLMResult
-from newsletter_brief.summarize.extract import triage_document
+from memex.schemas import Document
+from memex.sources.registry import Source
+from memex.sources.rss import FeedEntry, entry_to_document, looks_paywalled, parse_feed
+from memex.summarize.backend import LLMResult
+from memex.summarize.extract import triage_document
 
 RSS = b"""<?xml version="1.0"?><rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel>
 <item><title>Post A</title><link>https://blog.dev/a?utm_source=rss</link><pubDate>Fri, 30 Oct 2026 10:00:00 GMT</pubDate>

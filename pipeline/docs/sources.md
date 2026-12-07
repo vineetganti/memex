@@ -1,6 +1,6 @@
 # Tier-1 sources and how they plug in
 
-The project is now a second-brain pipeline with several source types, not just a newsletter fetcher. Email is one source adapter among several. Status as of 2026-11-02; nothing below except email is built yet.
+Research notes carried over from the website version of this pipeline, as of 2026-11-02. Since then the RSS, sitemap, listing-page, EDGAR and NITI adapters have been built (`src/memex/sources/`). Email sources are no longer used.
 
 Legend: **verified** = checked against the official page this session; **unverified** = from memory or the user's list, check before building.
 

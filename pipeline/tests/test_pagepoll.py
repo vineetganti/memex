@@ -1,10 +1,10 @@
 import httpx
 
-from newsletter_brief.daily import run_feed
-from newsletter_brief.db.store import Store
-from newsletter_brief.sources.pagepoll import extract_article_links, fetch_page_entries
-from newsletter_brief.sources.registry import SOURCES, Source, by_feed
-from newsletter_brief.sources.rss import FeedEntry
+from memex.daily import run_feed
+from memex.db.store import Store
+from memex.sources.pagepoll import extract_article_links, fetch_page_entries
+from memex.sources.registry import SOURCES, Source
+from memex.sources.rss import FeedEntry
 
 from tests.test_daily import NOW, fake_triage
 

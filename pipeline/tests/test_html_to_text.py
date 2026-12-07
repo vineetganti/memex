@@ -1,5 +1,5 @@
-from newsletter_brief.parse.html_to_text import html_to_text
-from newsletter_brief.parse.links import extract_links
+from memex.parse.html_to_text import html_to_text
+from memex.parse.links import extract_links
 
 HTML = """
 <html><head><title>x</title><style>p{color:red}</style></head><body>

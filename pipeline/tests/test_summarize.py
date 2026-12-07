@@ -3,9 +3,7 @@ import subprocess
 
 import pytest
 
-from newsletter_brief.schemas import Link, ParsedEmail
-from newsletter_brief.summarize.backend import ClaudeCliBackend, LLMError, child_env
-from newsletter_brief.summarize.extract import triage_email
+from memex.summarize.backend import ClaudeCliBackend, LLMError, child_env
 
 
 class FakeRunner:
@@ -72,24 +70,3 @@ def test_check_auth_requires_subscription_login():
         backend(FakeRunner(json.dumps({"loggedIn": False}))).check_auth()
 
 
-def item(url, **kw):
-    base = dict(title="t", url=url, type="article", topics=["ai"], summary_2_lines="s", why_it_matters="w", relevance=4, is_promotional=False, confidence="high", category="applied_guide", breakthrough=False, open_source=False, highlight_note="")
-    return {**base, **kw}
-
-
-def test_triage_drops_invented_urls_and_sets_source():
-    parsed = ParsedEmail(
-        email_id="e1", sender_addr="lenny@substack.com", subject="s", body_text="body",
-        links=[Link(text="real", url="https://real.dev/a")],
-    )
-    runner = FakeRunner(ok_response({"items": [item("https://real.dev/a"), item("https://evil.example/invented")]}))
-    items = triage_email(parsed, backend=backend(runner))
-    assert [i.url for i in items] == ["https://real.dev/a"]
-    assert items[0].source == "lenny@substack.com" and items[0].doc_id == "e1"
-
-
-def test_triage_rejects_schema_violations():
-    parsed = ParsedEmail(email_id="e1", sender_addr="a@b.com", subject="s", body_text="b", links=[])
-    bad = ok_response({"items": [item("https://x.dev", relevance=9)]})  # relevance must be 0-5
-    with pytest.raises(Exception):
-        triage_email(parsed, backend=backend(FakeRunner(bad)))

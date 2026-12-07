@@ -1,4 +1,4 @@
-from newsletter_brief.parse.canonicalize import canonicalize, is_content_link
+from memex.parse.canonicalize import canonicalize, is_content_link
 
 
 def test_strips_tracking_params():

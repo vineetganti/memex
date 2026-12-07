@@ -1,5 +1,5 @@
-from newsletter_brief.parse.html_to_text import html_to_text
-from newsletter_brief.parse.links import extract_links
+from memex.parse.html_to_text import html_to_text
+from memex.parse.links import extract_links
 
 PAID = '<table><tr><td><a href="https://medium.com/@a/paid-story-aaaaaaaaaaaa?source=x">Paid Story</a> A teaser. <img alt="Member-only content" src="s.png"> 5 min read</td></tr></table>'
 FREE = '<table><tr><td><a href="https://medium.com/@b/free-story-bbbbbbbbbbbb?source=x">Free Story</a> Another teaser. 7 min read</td></tr></table>'

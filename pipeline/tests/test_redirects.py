@@ -1,8 +1,7 @@
 import httpx
-import pytest
 
-from newsletter_brief.parse.canonicalize import canonicalize, is_content_link
-from newsletter_brief.parse.redirects import Resolver, is_tracker, resolve_offline, unwrap_offline
+from memex.parse.canonicalize import canonicalize, is_content_link
+from memex.parse.redirects import Resolver, is_tracker, resolve_offline, unwrap_offline
 
 TLDR = "https://tracking.tldrnewsletter.com/CL0/https:%2F%2Ftldr.tech%2Fdata%3Futm_source=tldrdata/1/0100abc/sig-123"
 SES = "https://x.r.us-east-1.awstrack.me/L0/https:%2F%2Ffinshots.in%3Futm_source=emailHeader%26utm_medium=m/1/0100/sig"

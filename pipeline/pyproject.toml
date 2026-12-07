@@ -1,28 +1,22 @@
 [project]
-name = "newsletter-brief"
+name = "memex-pipeline"
 version = "0.1.0"
-description = "Daily newsletter brief -> approval -> Notion second brain"
+description = "Memex's daily job: collect articles in the owner's domains and grade them with Claude"
 requires-python = ">=3.11"
 dependencies = [
-  "google-api-python-client",
-  "google-auth-oauthlib",
   "beautifulsoup4",
   "trafilatura",
   "httpx",
   "pydantic>=2",
-  "chromadb",
-  "gradio",
-  "notion-client",
   "python-dotenv",
   "pypdf",
-  "cryptography",
 ]
 
 [project.optional-dependencies]
 dev = ["pytest", "ruff"]
 
 [project.scripts]
-nb = "newsletter_brief.cli:main"
+memex = "memex.cli:main"
 
 [build-system]
 requires = ["setuptools>=68"]
