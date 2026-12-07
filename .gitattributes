@@ -1,0 +1,13 @@
+# Every text file is stored and checked out with LF line endings, so the repo moves
+# between Windows and macOS (Xcode) without line-ending churn.
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.gif binary
+*.ttf binary
+*.otf binary
+*.ico binary
+*.onnx binary
+*.sqlite binary
