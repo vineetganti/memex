@@ -15,7 +15,7 @@ from urllib.parse import urljoin, urlsplit
 import httpx
 from bs4 import BeautifulSoup
 
-from memex.db.store import Store
+from memex.db.store import PoolStore
 from memex.sources.registry import Source
 from memex.sources.rss import USER_AGENT, FeedEntry
 
@@ -44,7 +44,7 @@ def extract_article_links(html: str, base_url: str, include: tuple[str, ...], de
     return out
 
 
-def fetch_page_entries(src: Source, store: Store, now: datetime | None = None, client: httpx.Client | None = None) -> list[FeedEntry]:
+def fetch_page_entries(src: Source, store: PoolStore, now: datetime | None = None, client: httpx.Client | None = None) -> list[FeedEntry]:
     """Entries (no title, no date, no body) for the article links on the source's listing page.
     An empty list when the page has not changed since the last run."""
     if not src.include:  # an unfiltered page is every link on the site: refuse rather than pull it

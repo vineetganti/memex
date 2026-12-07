@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from memex.db.store import Store
+from memex.db.store import PoolStore
 from memex.sources.registry import Source
 from memex.sources.rss import USER_AGENT, FeedEntry, parse_date
 
@@ -40,7 +40,7 @@ def include_prefixes(include: tuple[str, ...], now: datetime) -> tuple[str, ...]
     return tuple(out)
 
 
-def fetch_sitemap_entries(src: Source, store: Store, now: datetime | None = None, client: httpx.Client | None = None) -> list[FeedEntry]:
+def fetch_sitemap_entries(src: Source, store: PoolStore, now: datetime | None = None, client: httpx.Client | None = None) -> list[FeedEntry]:
     """Entries (no title, no body: the page is fetched later) for the URLs that match the source's include prefixes.
     An empty list when the sitemap has not changed since the last run."""
     now = now or datetime.now(timezone.utc)

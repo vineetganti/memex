@@ -17,7 +17,7 @@ from typing import Callable
 from pydantic import ValidationError
 
 from memex.config import settings
-from memex.db.store import Store
+from memex.db.store import PoolStore, open_store
 from memex.parse.canonicalize import canonicalize
 from memex.schemas import Document, Grade
 from memex.sources.article import ensure_full_text
@@ -84,7 +84,7 @@ def _usage_since(offset: int) -> dict:
             "cost_usd": round(sum(r.get("cost_usd") or 0 for r in rows), 4)}
 
 
-def _page_changed(store: Store, entry: FeedEntry) -> bool:
+def _page_changed(store: PoolStore, entry: FeedEntry) -> bool:
     """A watched (sitemap) page is worth a look when it was never handled, or its lastmod moved past the one we recorded.
     A page with no lastmod can only be new, never updated."""
     key = url_key(entry.link)
@@ -96,7 +96,7 @@ def _page_changed(store: Store, entry: FeedEntry) -> bool:
     return entry.date > datetime.fromisoformat(state["lastmod"])
 
 
-def _archive_picks(dormant: list[tuple[Source, list[FeedEntry]]], *, store: Store, report: Report, feed: str, now: datetime, per_run: int,
+def _archive_picks(dormant: list[tuple[Source, list[FeedEntry]]], *, store: PoolStore, report: Report, feed: str, now: datetime, per_run: int,
                    tries: int, ensure, grade, log) -> None:
     """Resurface up to `per_run` old posts from dormant feeds, one source per day in turn (so no blog dominates).
 
@@ -150,15 +150,15 @@ def _archive_picks(dormant: list[tuple[Source, list[FeedEntry]]], *, store: Stor
 def run_feed(
     feed: str = "engineering", days: int = 3, per_source_cap: int = 5, max_docs: int = 60, *,
     archive_per_run: int = 1, archive_tries: int = 3,
-    refresh: bool = False, store: Store | None = None, sources: list[Source] | None = None, now: datetime | None = None,
+    refresh: bool = False, store: PoolStore | None = None, sources: list[Source] | None = None, now: datetime | None = None,
     fetch: Callable[[str], list[FeedEntry]] = fetch_entries,
-    fetch_sitemap: Callable[[Source, Store, datetime], list[FeedEntry]] = fetch_sitemap_entries,
-    fetch_page: Callable[[Source, Store, datetime], list[FeedEntry]] = fetch_page_entries,
+    fetch_sitemap: Callable[[Source, PoolStore, datetime], list[FeedEntry]] = fetch_sitemap_entries,
+    fetch_page: Callable[[Source, PoolStore, datetime], list[FeedEntry]] = fetch_page_entries,
     ensure: Callable[[Document], tuple[Document | None, str]] = ensure_full_text,
     grade: Callable[[Document], Grade] = grade_article,
     log: Callable[[str], None] = print,
 ) -> Report:
-    store = store or Store()
+    store = store or open_store()
     now = now or datetime.now(timezone.utc)
     report = Report(feed=feed, days=days)
     usage_offset = settings.usage_log.stat().st_size if settings.usage_log.exists() else 0

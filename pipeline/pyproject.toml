@@ -10,6 +10,7 @@ dependencies = [
   "pydantic>=2",
   "python-dotenv",
   "pypdf",
+  "psycopg[binary]>=3.2",
 ]
 
 [project.optional-dependencies]

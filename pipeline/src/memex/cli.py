@@ -1,20 +1,34 @@
 """The `memex` command line.
 
-`memex daily` fetches the seed feeds, grades what is new and stores it.
-`memex grade URL` grades one article and prints the result without storing it (to check the prompt or the model by hand)."""
+`memex daily` fetches the seed feeds, grades what is new and stores it (in Postgres when DATABASE_URL is set).
+`memex grade URL` grades one article and prints the result without storing it (to check the prompt or the model by hand).
+`memex migrate` applies supabase/migrations to the DATABASE_URL database.
+`memex import OLD_DB` copies the old pipeline's SQLite database into that database, once."""
 import argparse
 import sys
 from collections import Counter
+from pathlib import Path
+from urllib.parse import urlsplit
 
 MAX_REASONS_SHOWN = 3
 
 
-def _daily(args: argparse.Namespace) -> None:
-    from memex.daily import run_feed
-    from memex.db.store import Store
+def _database_url() -> str:
+    from memex.config import settings
 
+    if not settings.database_url:
+        sys.exit("DATABASE_URL is not set. Put the Supabase Session pooler string in pipeline/.env (see README).")
+    return settings.database_url
+
+
+def _daily(args: argparse.Namespace) -> None:
+    from memex.config import settings
+    from memex.daily import run_feed
+    from memex.db.store import open_store
+
+    print("Pool:", f"Postgres at {urlsplit(settings.database_url).hostname}" if settings.database_url else "local SQLite file")
     report = run_feed(args.feed, days=args.days, per_source_cap=args.cap, max_docs=args.max_docs, archive_per_run=args.archive,
-                      refresh=args.refresh, store=Store())
+                      refresh=args.refresh, store=open_store())
     print(f"\n{len(report.items)} articles graded in {report.seconds:.0f}s | skipped {dict(report.skipped) or 'none'} | "
           f"model errors {len(report.llm_errors)} | feed errors {report.feed_errors or 'none'} | usage {report.usage}")
     if report.llm_errors:  # the count alone hides the cause; show each distinct reason once
@@ -53,6 +67,35 @@ def _grade(args: argparse.Namespace) -> None:
     print("\nAdmitted to the pool." if reason is None else f"\nKept out of the pool: {reason}")
 
 
+def _migrate(args: argparse.Namespace) -> None:
+    from memex.db.migrate import migrate
+    from memex.db.pg_store import connect
+
+    url = _database_url()
+    with connect(url) as conn:
+        applied = migrate(conn)
+    host = urlsplit(url).hostname
+    print(f"Applied to {host}: {', '.join(applied)}" if applied else f"{host} is up to date: no migration to apply.")
+
+
+def _import(args: argparse.Namespace) -> None:
+    from memex.db.legacy import import_legacy
+    from memex.db.migrate import pending
+    from memex.db.pg_store import connect
+
+    if not args.old_db.is_file():
+        sys.exit(f"No such file: {args.old_db}")
+    with connect(_database_url()) as conn:
+        if pending(conn):
+            sys.exit("The database is missing tables: run `memex migrate` first.")
+        try:
+            report = import_legacy(args.old_db, conn)
+        except ValueError as e:
+            sys.exit(str(e))
+    for table, found, added in report:
+        print(f"{table:16} {found:5} in the old database, {added:5} added, {found - added:5} already there")
+
+
 def main() -> None:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # Windows consoles default to cp1252
@@ -72,6 +115,13 @@ def main() -> None:
     grade.add_argument("url")
     grade.add_argument("--model", help="model id or alias (default: GRADE_MODEL, claude-haiku-5-5)")
     grade.set_defaults(func=_grade)
+
+    migrate = sub.add_parser("migrate", help="apply supabase/migrations to the DATABASE_URL database")
+    migrate.set_defaults(func=_migrate)
+
+    imp = sub.add_parser("import", help="copy the old pipeline's SQLite database into the DATABASE_URL database, once")
+    imp.add_argument("old_db", type=Path, help="the old pipeline's SQLite file (opened read-only)")
+    imp.set_defaults(func=_import)
 
     args = parser.parse_args()
     args.func(args)

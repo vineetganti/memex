@@ -1,14 +1,42 @@
 """SQLite store for unit tests and local runs: which URLs were already handled, the graded articles (admitted to the pool
-or rejected, with why), and what was last seen of watched pages and feeds."""
+or rejected, with why), and what was last seen of watched pages and feeds.
+
+The shared pool lives in Postgres instead (db/pg_store.py, same methods). open_store() picks one: Postgres when
+DATABASE_URL is set, this file otherwise."""
 import json
 import sqlite3
 import threading
 import time
 from pathlib import Path
+from typing import Protocol
 from urllib.parse import urlsplit
 
 from memex.config import settings
 from memex.schemas import Grade
+
+
+class PoolStore(Protocol):
+    """What the pipeline needs from a store. Store (SQLite) and PgStore (Postgres) both provide it, and
+    tests/test_store_contract.py checks they behave the same."""
+
+    def page_state(self, url_key: str) -> dict | None: ...
+    def set_page_state(self, url_key: str, lastmod: str | None, text_hash: str | None) -> None: ...
+    def http_validators(self, url: str) -> tuple[str | None, str | None]: ...
+    def set_http_validators(self, url: str, etag: str | None, last_modified: str | None) -> None: ...
+    def seen(self, url_key: str) -> bool: ...
+    def mark_seen(self, url_key: str, source_id: str, url: str, title: str, outcome: str) -> None: ...
+    def save_article(self, *, url_key: str, grade: Grade, published: str | None, unverified: list[str], state: str,
+                     reason: str | None, via: str) -> None: ...
+    def articles(self, *, state: str | None = None) -> list[dict]: ...
+
+
+def open_store() -> PoolStore:
+    """The shared Postgres pool when DATABASE_URL is set, otherwise the local SQLite file."""
+    if settings.database_url:
+        from memex.db.pg_store import PgStore  # imported here so the SQLite path never loads the Postgres driver
+
+        return PgStore(settings.database_url)
+    return Store()
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS seen_documents (

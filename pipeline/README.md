@@ -4,8 +4,9 @@ The Python half of Memex: the daily job that collects articles in the owner's do
 (`claude -p` on a Claude subscription, never an API key). Later milestones add the shared Postgres pool, new sources,
 learning from reading time and the pick of ten articles a day.
 
-Today it fetches the seed feeds into a local SQLite store and grades what is new. Only articles in the owner's domains
-that clear the quality bar enter the pool; the rest are stored with the reason, so nothing is graded twice.
+Today it fetches the seed feeds and grades what is new. Only articles in the owner's domains that clear the quality bar
+enter the pool; the rest are stored with the reason, so nothing is graded twice. The pool lives in Postgres on Supabase
+when `DATABASE_URL` is set, and in a local SQLite file otherwise (tests, offline runs).
 
 > This folder is in a public repository. Private data (the database, `.env` and everything under `data/`) is git-ignored.
 
@@ -18,11 +19,30 @@ copy .env.example .env      # optional for the tests; .env is git-ignored
 .venv\Scripts\python -m pytest -q
 ```
 
+To use the shared pool, put Supabase's Session pooler string in `.env` as `DATABASE_URL` (Supabase dashboard,
+**Connect** at the top of the project, **Session pooler**: port 5432, user `postgres.<project-ref>`, with the password
+filled in). Then create the tables with `memex migrate`.
+
+### Postgres tests
+
+Without a test database the Postgres tests are skipped. To run them, start a throwaway local Postgres (Docker Desktop
+running) and point `TEST_DATABASE_URL` at it, in `.env` or the environment:
+
+```text
+docker run -d --name memex-test-pg -e POSTGRES_PASSWORD=memex -p 127.0.0.1:55433:5432 pgvector/pgvector:pg17
+TEST_DATABASE_URL=postgresql://postgres:memex@127.0.0.1:55433/postgres
+```
+
+The tests accept only a local server, and they work in their own `memex_test` database, which they create and wipe.
+`docker start memex-test-pg` brings the container back after a restart.
+
 ## Commands
 
 ```text
 memex daily [--days 3] [--cap 5] [--max-docs 60] [--archive 1] [--refresh]
 memex grade URL [--model MODEL]     grade one article and print the result, without storing it
+memex migrate                       apply ../supabase/migrations to the DATABASE_URL database (each file once)
+memex import OLD_DB                 copy the old pipeline's SQLite database into it, once (running it again adds nothing)
 ```
 
 ## How an article is graded
@@ -45,11 +65,14 @@ The model is `claude-haiku-5-5` (setting `GRADE_MODEL`), chosen by the eval in [
 | `src/memex/daily.py` | one run over a feed: fetch, skip what was seen, get the full text, grade, store |
 | `src/memex/config.py` | settings from the environment |
 | `src/memex/taxonomy.py` | the owner's domains and topics |
-| `src/memex/db/store.py` | SQLite store for tests and local runs |
+| `src/memex/db/store.py` | SQLite store for tests and local runs; `open_store()` picks Postgres when `DATABASE_URL` is set |
+| `src/memex/db/pg_store.py` | the same store on Postgres (the shared pool on Supabase) |
+| `src/memex/db/migrate.py` | applies `../supabase/migrations`, recording each in the Supabase CLI's history table |
+| `src/memex/db/legacy.py` | the one-time import of the old pipeline's database |
 | `src/memex/parse/` | URL canonicalisation, HTML to text, links, paywall and redirect handling |
 | `src/memex/sources/` | the seed registry; RSS, sitemap, listing-page, EDGAR and NITI adapters; full-text fetching |
 | `src/memex/summarize/` | the locked-down `claude -p` backend, the prompt, the grading call, the admission rule and the number check |
-| `tests/` | unit tests, with no network and no model calls |
+| `tests/` | unit tests, with no network and no model calls; the Postgres ones need `TEST_DATABASE_URL` |
 | `evals/` | the model-choice eval and its results |
 | `scripts/probe_feeds.py` | checks candidate engineering feeds |
 | `docs/sources.md` | research notes on sources |

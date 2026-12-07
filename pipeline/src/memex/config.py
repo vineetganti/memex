@@ -12,6 +12,8 @@ ROOT = Path(__file__).resolve().parents[2]
 
 @dataclass(frozen=True)
 class Settings:
+    # The shared pool: Supabase's Session pooler string. Empty = the local SQLite file below (tests, offline runs).
+    database_url: str = os.getenv("DATABASE_URL", "")
     db_path: Path = ROOT / os.getenv("DB_PATH", "data/memex.sqlite")
     usage_log: Path = ROOT / "data" / "llm_usage.jsonl"
     redirect_cache: Path = ROOT / "data" / "cache" / "redirects.sqlite"
