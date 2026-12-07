@@ -17,7 +17,7 @@ from pypdf import PdfReader
 from memex.schemas import Document
 
 LISTING_URL = "https://www.niti.gov.in/publications/division-reports"
-USER_AGENT = "newsletter-brief/0.1 (personal research tool)"
+USER_AGENT = "memex/0.1 (personal research tool)"
 MAX_PDF_BYTES = 30 * 1024 * 1024
 MAX_PAGES = 80
 MIN_TEXT_CHARS = 500  # less than this usually means a scanned PDF with no text layer

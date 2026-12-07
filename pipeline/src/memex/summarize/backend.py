@@ -28,6 +28,14 @@ _STRIP_EXACT = {"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDECODE", "CLAU
 _KEEP_PREFIXED = {"CLAUDE_CODE_OAUTH_TOKEN"}
 
 
+SUBSCRIPTION_AUTH = {"claude.ai", "oauth_token"}  # what `claude auth status` reports for a browser login and for a setup-token
+_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+
+
+def _redact(text: str) -> str:
+    return _EMAIL.sub("<email>", text)
+
+
 class LLMError(RuntimeError):
     pass
 
@@ -92,7 +100,9 @@ class ClaudeCliBackend:
         self.log_usage = log_usage
 
     def check_auth(self) -> dict:
-        """Fail loudly unless we are on the subscription (authMethod 'claude.ai')."""
+        """Fail loudly unless we run on the subscription: a browser login ('claude.ai') on a PC, or the long-lived token
+        from `claude setup-token` ('oauth_token') in CI. Returns only non-identifying fields: the full status includes the
+        account email, and the daily job's logs are public."""
         proc = self.runner(
             [self.claude_bin, "auth", "status"], capture_output=True, text=True, encoding="utf-8",
             env=child_env(allow_api_key=self.allow_api_key), timeout=60,
@@ -100,12 +110,12 @@ class ClaudeCliBackend:
         try:
             status = json.loads(proc.stdout)
         except json.JSONDecodeError:
-            raise LLMError(f"could not read `claude auth status`: {proc.stdout[:200]!r} {proc.stderr[:200]!r}")
+            raise LLMError(f"could not read `claude auth status`: {_redact(proc.stdout[:200])!r} {_redact(proc.stderr[:200])!r}")
         if not status.get("loggedIn"):
-            raise LLMError("Not logged in. Run `claude` once and sign in with your Claude account.")
-        if status.get("authMethod") != "claude.ai" and not self.allow_api_key:
-            raise LLMError(f"Expected subscription login (claude.ai), got {status.get('authMethod')!r}.")
-        return status
+            raise LLMError("Not logged in. Run `claude` once and sign in, or set CLAUDE_CODE_OAUTH_TOKEN from `claude setup-token`.")
+        if status.get("authMethod") not in SUBSCRIPTION_AUTH and not self.allow_api_key:
+            raise LLMError(f"Expected the subscription (claude.ai login or setup-token), got {status.get('authMethod')!r}.")
+        return {k: status.get(k) for k in ("loggedIn", "authMethod", "subscriptionType")}
 
     def run(self, *, system: str, prompt: str, schema: dict, model: str, effort: str | None = None) -> LLMResult:
         cmd = [

@@ -61,12 +61,15 @@ def test_errors_are_raised_not_swallowed():
         run(FakeRunner("not json"))
 
 
-def test_check_auth_requires_subscription_login():
-    good = FakeRunner(json.dumps({"loggedIn": True, "authMethod": "claude.ai", "subscriptionType": "pro"}))
-    assert backend(good).check_auth()["subscriptionType"] == "pro"
+def test_check_auth_accepts_the_subscription_login_and_the_setup_token_and_never_returns_the_email():
+    good = FakeRunner(json.dumps({"loggedIn": True, "authMethod": "claude.ai", "subscriptionType": "pro", "email": "a@b.co"}))
+    assert backend(good).check_auth() == {"loggedIn": True, "authMethod": "claude.ai", "subscriptionType": "pro"}
+    token = FakeRunner(json.dumps({"loggedIn": True, "authMethod": "oauth_token"}))  # what CI reports with CLAUDE_CODE_OAUTH_TOKEN
+    assert backend(token).check_auth()["authMethod"] == "oauth_token"
     with pytest.raises(LLMError, match="subscription"):
         backend(FakeRunner(json.dumps({"loggedIn": True, "authMethod": "api_key"}))).check_auth()
     with pytest.raises(LLMError, match="Not logged in"):
         backend(FakeRunner(json.dumps({"loggedIn": False}))).check_auth()
-
-
+    with pytest.raises(LLMError) as err:  # unreadable output is quoted in the error, with any email masked
+        backend(FakeRunner("Logged in as someone@example.com")).check_auth()
+    assert "someone@example.com" not in str(err.value) and "<email>" in str(err.value)

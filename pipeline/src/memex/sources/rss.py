@@ -17,7 +17,7 @@ from memex.parse.redirects import resolve_offline
 from memex.schemas import Document
 from memex.sources.registry import Source
 
-USER_AGENT = "newsletter-brief/0.1 (personal feed reader)"
+USER_AGENT = "memex/0.1 (personal feed reader)"
 ATOM = "{http://www.w3.org/2005/Atom}"
 CONTENT = "{http://purl.org/rss/1.0/modules/content/}encoded"
 DC_DATE = "{http://purl.org/dc/elements/1.1/}date"

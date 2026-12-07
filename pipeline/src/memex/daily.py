@@ -1,4 +1,5 @@
-"""The daily run for one feed: fetch sources, keep what is new, build documents, triage, rank.
+"""One run over a feed: fetch the sources, keep what is new, get the full text, grade it, and store it as admitted to
+the pool or rejected (with why).
 
 Idempotent: every handled URL goes into the seen-set, so a second run only touches new items. Transient failures
 (network errors, LLM errors) are NOT marked seen and are retried next run; deliberate skips (paywalled, robots,
@@ -13,10 +14,12 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Callable
 
+from pydantic import ValidationError
+
 from memex.config import settings
 from memex.db.store import Store
 from memex.parse.canonicalize import canonicalize
-from memex.schemas import Document, TriageItem
+from memex.schemas import Document, Grade
 from memex.sources.article import ensure_full_text
 from memex.sources.registry import Source, by_feed
 from memex.sources.rss import FeedEntry, entry_to_document, fetch_entries
@@ -26,13 +29,12 @@ from memex.sources.sitemap import fetch_sitemap_entries
 WATCHED = ("sitemap", "page")  # kinds with no feed: pages are named by a sitemap or a listing page, then hash-gated
 from memex.summarize.backend import LLMError
 from memex.summarize.checks import unverified_numbers
-from memex.summarize.extract import triage_document
+from memex.summarize.grade import admit, grade_article
 
 CONFIDENCE_RANK = {"high": 2, "medium": 1, "low": 0}
 TRANSIENT = {"blocked", "error"}  # retried next run; everything else is a final decision
 DORMANT_DAYS = 90  # a feed whose newest post is older than this is dormant: its old posts rotate through the archive section
-ARCHIVE_SECTION = "archive"
-ARCHIVE_MIN_RELEVANCE = 3  # an old post is only worth resurfacing if the model rates it a good read
+ARCHIVE_MIN_QUALITY = 4  # an old post is only worth resurfacing if it would qualify for a back-dated slot
 
 
 def url_key(url: str) -> str:
@@ -41,7 +43,7 @@ def url_key(url: str) -> str:
 
 @dataclass
 class FeedItem:
-    item: TriageItem
+    item: Grade
     source: Source
     published: datetime | None
     unverified: list[str]
@@ -57,17 +59,18 @@ class Report:
     entries_in_window: int = 0
     already_seen: int = 0
     over_cap: int = 0
-    updated: int = 0  # watched pages whose text really changed and were triaged again
+    updated: int = 0  # watched pages whose text really changed and were graded again
     skipped: Counter = field(default_factory=Counter)
     dormant: list[str] = field(default_factory=list)  # ids of feeds with nothing newer than DORMANT_DAYS
     archive_picked: list[str] = field(default_factory=list)  # urls resurfaced from dormant feeds this run
+    rejected: Counter = field(default_factory=Counter)  # graded but kept out of the pool, by reason
     llm_errors: list[tuple[str, str]] = field(default_factory=list)
     items: list[FeedItem] = field(default_factory=list)
     seconds: float = 0.0
     usage: dict = field(default_factory=dict)
 
     def ranked(self) -> list[FeedItem]:
-        return sorted(self.items, key=lambda f: (-f.item.relevance, -CONFIDENCE_RANK[f.item.confidence],
+        return sorted(self.items, key=lambda f: (-f.item.quality, -CONFIDENCE_RANK[f.item.confidence],
                                                  -(f.published.timestamp() if f.published else 0)))
 
 
@@ -94,12 +97,12 @@ def _page_changed(store: Store, entry: FeedEntry) -> bool:
 
 
 def _archive_picks(dormant: list[tuple[Source, list[FeedEntry]]], *, store: Store, report: Report, feed: str, now: datetime, per_run: int,
-                   tries: int, ensure, triage, log) -> None:
+                   tries: int, ensure, grade, log) -> None:
     """Resurface up to `per_run` old posts from dormant feeds, one source per day in turn (so no blog dominates).
 
-    From each source it takes the newest post not handled yet. A post that is paywalled, unreadable or rated below
-    ARCHIVE_MIN_RELEVANCE is remembered as seen and the next source is tried, at most `tries` posts in all, so a run
-    that finds nothing worth reading costs a bounded number of model calls. Picks are stored in the archive section."""
+    From each source it takes the newest post not handled yet. A post that is paywalled, unreadable, not admitted or
+    graded below ARCHIVE_MIN_QUALITY is remembered as seen and the next source is tried, at most `tries` posts in all, so
+    a run that finds nothing worth reading costs a bounded number of model calls. Picks are stored with via 'archive'."""
     order = sorted(dormant, key=lambda p: p[0].id)
     start = now.toordinal() % len(order)
     picked = attempts = 0
@@ -124,21 +127,23 @@ def _archive_picks(dormant: list[tuple[Source, list[FeedEntry]]], *, store: Stor
                     store.mark_seen(key, src.id, entry.link, entry.title, f"skipped:{why}")
                 continue
         try:
-            item = triage(doc)
-        except LLMError as ex:
+            item = grade(doc)
+        except (LLMError, ValidationError) as ex:
             report.llm_errors.append((src.id, str(ex)[:300]))
             continue
-        if item is None or item.is_promotional or item.relevance < ARCHIVE_MIN_RELEVANCE:
+        published = doc.published.isoformat() if doc.published else None
+        unverified = unverified_numbers(doc.body_text, f"{item.summary_2_lines} {item.why_it_matters}")
+        reason = admit(item) or ("below_archive_bar" if item.quality < ARCHIVE_MIN_QUALITY else None)
+        if reason:
             report.skipped["archive_not_worth_it"] += 1
+            store.save_article(url_key=key, grade=item, published=published, unverified=unverified, state="rejected", reason=reason, via="archive")
             store.mark_seen(key, src.id, doc.url, doc.title, "skipped:archive_not_worth_it")
             continue
-        fi = FeedItem(item, src, doc.published, unverified_numbers(doc.body_text, item.summary_2_lines))
-        report.items.append(fi)
+        report.items.append(FeedItem(item, src, doc.published, unverified))
         report.archive_picked.append(doc.url)
-        store.save_item(url_key=key, feed=feed, section=ARCHIVE_SECTION, published=doc.published.isoformat() if doc.published else None,
-                        item=item, unverified=fi.unverified)
-        store.mark_seen(key, src.id, doc.url, doc.title, "triaged")
-        log(f"  [archive] r{item.relevance} {src.id:16} {item.title[:70]}")
+        store.save_article(url_key=key, grade=item, published=published, unverified=unverified, state="admitted", reason=None, via="archive")
+        store.mark_seen(key, src.id, doc.url, doc.title, "graded")
+        log(f"  [archive] q{item.quality} {src.id:16} {item.title[:70]}")
         picked += 1
 
 
@@ -150,7 +155,7 @@ def run_feed(
     fetch_sitemap: Callable[[Source, Store, datetime], list[FeedEntry]] = fetch_sitemap_entries,
     fetch_page: Callable[[Source, Store, datetime], list[FeedEntry]] = fetch_page_entries,
     ensure: Callable[[Document], tuple[Document | None, str]] = ensure_full_text,
-    triage: Callable[[Document], TriageItem | None] = triage_document,
+    grade: Callable[[Document], Grade] = grade_article,
     log: Callable[[str], None] = print,
 ) -> Report:
     store = store or Store()
@@ -180,7 +185,7 @@ def run_feed(
         if src.kind in WATCHED:
             new = fresh if refresh else [e for e in fresh if _page_changed(store, e)]
         else:
-            new = fresh if refresh else [e for e in fresh if not store.seen(url_key(e.link))]  # refresh: re-triage what was seen
+            new = fresh if refresh else [e for e in fresh if not store.seen(url_key(e.link))]  # refresh: grade again what was seen
         report.already_seen += len(fresh) - len(new)
         new.sort(key=lambda e: e.date or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
         report.over_cap += max(0, len(new) - per_source_cap)  # not marked seen: picked up on a later run
@@ -220,29 +225,31 @@ def run_feed(
                 continue
             report.updated += 1 if old and old["text_hash"] else 0
         try:
-            item = triage(doc)
-        except LLMError as ex:
+            item = grade(doc)
+        except (LLMError, ValidationError) as ex:  # not marked seen: graded again next run
             report.llm_errors.append((src.id, str(ex)[:300]))
             continue
         if watched:
             store.set_page_state(key, lastmod, text_hash)
-        if item is None:
-            report.skipped["no_item"] += 1
-            store.mark_seen(key, src.id, doc.url, doc.title, "skipped:no_item")
+        reason = admit(item)
+        unverified = unverified_numbers(doc.body_text, f"{item.summary_2_lines} {item.why_it_matters}")
+        store.save_article(url_key=key, grade=item, published=doc.published.isoformat() if doc.published else None,
+                           unverified=unverified, state="rejected" if reason else "admitted", reason=reason, via="seed")
+        store.mark_seen(key, src.id, doc.url, doc.title, f"rejected:{reason}" if reason else "graded")  # final either way
+        if reason:
+            report.rejected[reason] += 1
+            log(f"  [{i}/{len(candidates)}] q{item.quality} {src.id:16} rejected ({reason}): {item.title[:60]}")
             continue
-        fi = FeedItem(item, src, doc.published, unverified_numbers(doc.body_text, item.summary_2_lines))
-        for other in report.items:  # simple near-duplicate title check; embedding-based dedupe is not built yet
+        fi = FeedItem(item, src, doc.published, unverified)
+        for other in report.items:  # simple near-duplicate title check; embedding-based dedupe comes with the pool
             if difflib.SequenceMatcher(None, other.item.title.lower(), item.title.lower()).ratio() >= 0.9:
                 fi.duplicate_of = other.item.doc_id
                 break
         report.items.append(fi)
-        store.save_item(url_key=key, feed=feed, section=src.section, published=doc.published.isoformat() if doc.published else None,
-                        item=item, unverified=fi.unverified)
-        store.mark_seen(key, src.id, doc.url, doc.title, "triaged")
-        log(f"  [{i}/{len(candidates)}] r{item.relevance} {src.id:16} {item.title[:70]}")
+        log(f"  [{i}/{len(candidates)}] q{item.quality} {src.id:16} {item.title[:70]}")
     if dormant and archive_per_run > 0:
         _archive_picks(dormant, store=store, report=report, feed=feed, now=now, per_run=archive_per_run, tries=archive_tries,
-                       ensure=ensure, triage=triage, log=log)
+                       ensure=ensure, grade=grade, log=log)
     report.seconds = time.time() - t0
     report.usage = _usage_since(usage_offset)
     return report

@@ -17,7 +17,7 @@ class Settings:
     redirect_cache: Path = ROOT / "data" / "cache" / "redirects.sqlite"
     # Grading runs `claude -p` on the owner's Claude subscription. Empty = auto-detect.
     claude_bin: str = os.getenv("CLAUDE_BIN", "")
-    triage_model: str = os.getenv("TRIAGE_MODEL", "sonnet")
+    grade_model: str = os.getenv("GRADE_MODEL", "claude-haiku-5-5")  # chosen by the model eval (evals/README.md)
     # SEC asks automated clients to declare a contact in the User-Agent. Set in .env (gitignored); never hard-code.
     sec_contact: str = os.getenv("SEC_CONTACT", "")
 

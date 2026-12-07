@@ -6,7 +6,7 @@ from memex.sources.pagepoll import extract_article_links, fetch_page_entries
 from memex.sources.registry import SOURCES, Source
 from memex.sources.rss import FeedEntry
 
-from tests.test_daily import NOW, fake_triage
+from tests.test_daily import NOW, fake_grade
 
 HTML = """<html><body>
 <a href="/blog/a">A</a><a href="/blog/a?utm=x#top">A again</a><a href="https://s.dev/blog/b/">B</a>
@@ -44,7 +44,7 @@ def test_page_source_is_new_only_and_goes_through_the_daily_run(tmp_path):
     kw = dict(store=store, sources=[SRC], now=NOW, days=3, log=lambda m: None, feed="engineering",
               fetch_page=lambda s, st, n: [FeedEntry("", link, None, "")],
               ensure=lambda d: (d.model_copy(update={"body_text": "Real article text. " * 80, "full_text": True, "title": "A"}), "ok"),
-              triage=lambda d: calls.append(d.id) or fake_triage()(d))
+              grade=lambda d: calls.append(d.id) or fake_grade()(d))
     assert len(run_feed(**kw).items) == 1
     run_feed(**kw)
     assert len(calls) == 1  # already handled: a dateless page is never treated as updated

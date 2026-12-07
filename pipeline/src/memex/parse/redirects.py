@@ -40,7 +40,7 @@ TRACKER_RULES: list[tuple[re.Pattern, str]] = [
     (re.compile(r"(^|\.)awstrack\.me$"), "/"),
     (re.compile(r"^tracking\.tldrnewsletter\.com$"), "/"),
 ]
-USER_AGENT = "newsletter-brief/0.1 (personal link resolver)"
+USER_AGENT = "memex/0.1 (personal link resolver)"
 
 
 def unwrap_offline(url: str) -> str | None:

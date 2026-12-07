@@ -1,28 +1,32 @@
-"""SQLite store for unit tests and local runs: which URLs were already handled, the graded items, and what was last seen
-of watched pages and feeds."""
+"""SQLite store for unit tests and local runs: which URLs were already handled, the graded articles (admitted to the pool
+or rejected, with why), and what was last seen of watched pages and feeds."""
 import json
 import sqlite3
 import threading
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from memex.config import settings
+from memex.schemas import Grade
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS seen_documents (
     url_key TEXT PRIMARY KEY, source_id TEXT, url TEXT, title TEXT, first_seen TEXT, outcome TEXT);
-CREATE TABLE IF NOT EXISTS items (
-    doc_id TEXT PRIMARY KEY, url_key TEXT, source_id TEXT, feed TEXT, section TEXT, title TEXT, url TEXT,
-    published TEXT, relevance INTEGER, type TEXT, summary TEXT, why TEXT, topics TEXT, confidence TEXT,
-    is_promotional INTEGER, unverified_numbers TEXT, triaged_at TEXT, status TEXT DEFAULT 'pending',
-    breakthrough INTEGER DEFAULT 0, open_source INTEGER DEFAULT 0, highlight_note TEXT DEFAULT '', category TEXT DEFAULT '');
+CREATE TABLE IF NOT EXISTS articles (
+    url_key TEXT PRIMARY KEY, doc_id TEXT, source_id TEXT, url TEXT, host TEXT, title TEXT, published TEXT, graded_at TEXT,
+    domain TEXT, topics TEXT, category TEXT, type TEXT, quality INTEGER, confidence TEXT, is_promotional INTEGER,
+    breakthrough INTEGER, open_source INTEGER, highlight_note TEXT, summary TEXT, why TEXT, unverified_numbers TEXT,
+    state TEXT, reason TEXT, via TEXT);
 CREATE TABLE IF NOT EXISTS page_state (
     url_key TEXT PRIMARY KEY, lastmod TEXT, text_hash TEXT, checked_at TEXT);
 CREATE TABLE IF NOT EXISTS http_validators (
     url TEXT PRIMARY KEY, etag TEXT, last_modified TEXT);
 """
-ITEM_COLUMNS = ("url_key, doc_id, source_id, section, title, url, published, relevance, type, summary, why, topics, confidence,"
-                " is_promotional, unverified_numbers, breakthrough, open_source, highlight_note, category")
+ARTICLE_COLUMNS = ("url_key, doc_id, source_id, url, host, title, published, graded_at, domain, topics, category, type, quality,"
+                   " confidence, is_promotional, breakthrough, open_source, highlight_note, summary, why, unverified_numbers, state,"
+                   " reason, via")
+FLAGS = ("is_promotional", "breakthrough", "open_source")
 
 
 class Store:
@@ -70,25 +74,25 @@ class Store:
         )
         self.db.commit()
 
-    def save_item(self, *, url_key: str, feed: str, section: str, published: str | None, item, unverified: list[str]) -> None:
-        self.db.execute(
-            "INSERT OR REPLACE INTO items (doc_id, url_key, source_id, feed, section, title, url, published, relevance, type, summary, why,"
-            " topics, confidence, is_promotional, unverified_numbers, triaged_at, breakthrough, open_source, highlight_note, category)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (item.doc_id, url_key, item.source, feed, section, item.title, item.url, published, item.relevance, item.type,
-             item.summary_2_lines, item.why_it_matters, json.dumps(item.topics), item.confidence, int(item.is_promotional),
-             json.dumps(unverified), time.strftime("%Y-%m-%dT%H:%M:%S"), int(item.breakthrough), int(item.open_source), item.highlight_note, item.category),
-        )
-        self.db.commit()
+    def save_article(self, *, url_key: str, grade: Grade, published: str | None, unverified: list[str], state: str,
+                     reason: str | None, via: str) -> None:
+        """One graded article: state 'admitted' (in the pool) or 'rejected' (reason says why). via says how it was found:
+        'seed' (a feed's new post) or 'archive' (an old post from a dormant blog). A later grade of the same URL replaces it."""
+        row = (url_key, grade.doc_id, grade.source, grade.url, urlsplit(grade.url).netloc, grade.title, published,
+               time.strftime("%Y-%m-%dT%H:%M:%S"), grade.domain, json.dumps(grade.topics), grade.category, grade.type, grade.quality,
+               grade.confidence, int(grade.is_promotional), int(grade.breakthrough), int(grade.open_source), grade.highlight_note,
+               grade.summary_2_lines, grade.why_it_matters, json.dumps(unverified), state, reason, via)
+        with self._lock:
+            self.db.execute(f"INSERT OR REPLACE INTO articles ({ARTICLE_COLUMNS}) VALUES ({', '.join('?' * len(row))})", row)
+            self.db.commit()
 
-    def items(self, feed: str, since_iso: str) -> list[dict]:
-        """Stored items for a feed whose date (published, else graded) is on or after `since_iso`.
-        An archive item (an old post resurfaced from a dormant blog) is dated by when it was picked, not when it was written;
-        `published` is still returned."""
-        shown = "CASE WHEN section = 'archive' THEN triaged_at ELSE COALESCE(published, triaged_at) END"
-        cur = self.db.execute(
-            f"SELECT {ITEM_COLUMNS} FROM items WHERE feed = ? AND {shown} >= ? ORDER BY {shown}",
-            (feed, since_iso),
-        )
+    def articles(self, *, state: str | None = None) -> list[dict]:
+        """Stored articles in the order they were graded; topics and unverified numbers come back as lists."""
+        where, args = ("WHERE state = ?", (state,)) if state else ("", ())
+        cur = self.db.execute(f"SELECT {ARTICLE_COLUMNS} FROM articles {where} ORDER BY graded_at, rowid", args)
         cols = [c[0] for c in cur.description]
-        return [dict(zip(cols, row)) for row in cur.fetchall()]
+        rows = [dict(zip(cols, r)) for r in cur.fetchall()]
+        for r in rows:
+            r["topics"], r["unverified_numbers"] = json.loads(r["topics"]), json.loads(r["unverified_numbers"])
+            r.update({f: bool(r[f]) for f in FLAGS})
+        return rows

@@ -13,7 +13,7 @@ from memex.config import ROOT
 from memex.sources.engineering_blogs import CANDIDATES
 from memex.sources.rss import parse_feed
 
-UA = "newsletter-brief/0.1 (personal feed reader)"
+UA = "memex/0.1 (personal feed reader)"
 
 
 def parse_feed_summary(xml_bytes: bytes) -> tuple[str, list[dict]]:

@@ -138,7 +138,7 @@ Revisit fusing only if the feed grows into a full app (search, accounts) that ne
 4. **Regulation (India)** (planned SEBI, RBI)
 5. **World** (NYT; The Hindu ePaper parked)
 
-Machine-readable version: `src/newsletter_brief/sources/registry.py` (engineering entries in `engineering_feeds.json`, generated from `scripts/probe_feeds.py`).
+Machine-readable version: `src/memex/sources/registry.py` (engineering entries in `engineering_feeds.json`, generated from `scripts/probe_feeds.py`).
 
 ## Rule: paywalled content is skipped
 No teaser or email-summary fallback. Medium member-only cards are removed from digests (`parse/paywall.py`). Paywall detection for fetched pages and feed items is not built yet.

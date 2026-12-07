@@ -4,7 +4,7 @@ from memex.schemas import Document
 from memex.sources.registry import Source
 from memex.sources.rss import FeedEntry, entry_to_document, looks_paywalled, parse_feed
 from memex.summarize.backend import LLMResult
-from memex.summarize.extract import triage_document
+from memex.summarize.grade import grade_article
 
 RSS = b"""<?xml version="1.0"?><rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel>
 <item><title>Post A</title><link>https://blog.dev/a?utm_source=rss</link><pubDate>Fri, 30 Oct 2026 10:00:00 GMT</pubDate>
@@ -52,16 +52,17 @@ class Backend:
         return LLMResult(data=self.data, model=kw["model"])
 
 
-def test_triage_document_takes_url_and_ids_from_the_document_not_the_model():
-    doc = Document(id="blog:abc", source_id="blog", source_type="rss", title="T", url="https://blog.dev/a", body_text="text")
-    item = dict(title="A title the model made up", url="https://evil.example/x", type="article", topics=["ai"], summary_2_lines="s",
-                why_it_matters="w", relevance=4, is_promotional=False, confidence="high", category="applied_guide", breakthrough=False, open_source=False, highlight_note="")
-    backend = Backend({"items": [item]})
-    result = triage_document(doc, backend=backend)
-    assert result.url == "https://blog.dev/a" and result.doc_id == "blog:abc" and result.source == "blog"
-    assert result.title == "T"  # the document's own title, never the model's
-    assert "text" in backend.calls[0]["prompt"]
-    assert triage_document(doc, backend=Backend({"items": []})) is None
+def test_grade_takes_url_title_and_ids_from_the_document_and_keeps_only_the_domains_topics():
+    doc = Document(id="blog:abc", source_id="blog", source_type="rss", title="T", url="https://blog.dev/a", body_text="text " * 5000)
+    out = dict(domain="systems", topics=["databases", "llm-internals", "performance", "security", "languages"], category="core_engineering",
+               type="article", quality=4, confidence="high", is_promotional=False, breakthrough=False, open_source=False,
+               highlight_note="", summary_2_lines="s", why_it_matters="w")
+    backend = Backend(out)
+    g = grade_article(doc, backend=backend, model="m")
+    assert (g.url, g.title, g.doc_id, g.source) == ("https://blog.dev/a", "T", "blog:abc", "blog")
+    assert g.topics == ["databases", "performance", "security"]  # llm-internals belongs to another domain; three at most
+    prompt = backend.calls[0]["prompt"]
+    assert prompt.startswith("Source: blog.dev\nTitle: T\nURL: https://blog.dev/a") and prompt.rstrip().endswith("[TEXT TRUNCATED]")
 
 
 RDF_FEED = b"""<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns="http://purl.org/rss/1.0/"

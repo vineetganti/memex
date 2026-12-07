@@ -13,7 +13,7 @@ import trafilatura
 
 from memex.schemas import Document
 
-USER_AGENT = "newsletter-brief/0.1 (personal feed reader)"
+USER_AGENT = "memex/0.1 (personal feed reader)"
 MIN_CHARS = 800  # shorter extractions are treated as a failed or partial extraction
 # schema.org marker publishers put in JSON-LD for gated pages
 NOT_FREE = re.compile(r'"isAccessibleForFree"\s*:\s*(?:false|"false")', re.I)

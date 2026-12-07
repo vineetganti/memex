@@ -4,7 +4,8 @@ The Python half of Memex: the daily job that collects articles in the owner's do
 (`claude -p` on a Claude subscription, never an API key). Later milestones add the shared Postgres pool, new sources,
 learning from reading time and the pick of ten articles a day.
 
-Today it fetches the seed feeds into a local SQLite store and grades what is new.
+Today it fetches the seed feeds into a local SQLite store and grades what is new. Only articles in the owner's domains
+that clear the quality bar enter the pool; the rest are stored with the reason, so nothing is graded twice.
 
 > This folder is in a public repository. Private data (the database, `.env` and everything under `data/`) is git-ignored.
 
@@ -17,11 +18,24 @@ copy .env.example .env      # optional for the tests; .env is git-ignored
 .venv\Scripts\python -m pytest -q
 ```
 
-## Command
+## Commands
 
 ```text
 memex daily [--days 3] [--cap 5] [--max-docs 60] [--archive 1] [--refresh]
+memex grade URL [--model MODEL]     grade one article and print the result, without storing it
 ```
+
+## How an article is graded
+
+One `claude -p` call per article ([`summarize/grade.py`](src/memex/summarize/grade.py)) returns its domain and up to three
+topics from [`taxonomy.py`](src/memex/taxonomy.py), a quality score from 1 to 5, whether it is promotional, a
+breakthrough or open source, and a two-line summary. The grade is about the article, never about the reader: taste is
+learned later from reading time.
+
+An article enters the pool when its domain is not `none`, its quality is 3 or more, the model's confidence is not low,
+and it is not promotional (unless it is a breakthrough or open source). Back-dated picks need quality 4 or more.
+
+The model is `claude-haiku-5-5` (setting `GRADE_MODEL`), chosen by the eval in [`evals/`](evals/README.md).
 
 ## Layout
 
@@ -30,10 +44,12 @@ memex daily [--days 3] [--cap 5] [--max-docs 60] [--archive 1] [--refresh]
 | `src/memex/cli.py` | the `memex` command |
 | `src/memex/daily.py` | one run over a feed: fetch, skip what was seen, get the full text, grade, store |
 | `src/memex/config.py` | settings from the environment |
+| `src/memex/taxonomy.py` | the owner's domains and topics |
 | `src/memex/db/store.py` | SQLite store for tests and local runs |
 | `src/memex/parse/` | URL canonicalisation, HTML to text, links, paywall and redirect handling |
 | `src/memex/sources/` | the seed registry; RSS, sitemap, listing-page, EDGAR and NITI adapters; full-text fetching |
-| `src/memex/summarize/` | the locked-down `claude -p` backend, the prompts, the grading call and the number check |
+| `src/memex/summarize/` | the locked-down `claude -p` backend, the prompt, the grading call, the admission rule and the number check |
 | `tests/` | unit tests, with no network and no model calls |
+| `evals/` | the model-choice eval and its results |
 | `scripts/probe_feeds.py` | checks candidate engineering feeds |
 | `docs/sources.md` | research notes on sources |

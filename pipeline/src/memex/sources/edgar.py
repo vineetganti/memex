@@ -45,7 +45,7 @@ class Filing:
 def user_agent() -> str:
     if not settings.sec_contact:
         raise RuntimeError("SEC_CONTACT is not set in .env; EDGAR requests must declare a contact.")
-    return f"newsletter-brief (personal research) {settings.sec_contact}"
+    return f"memex (personal research) {settings.sec_contact}"
 
 
 def new_client() -> httpx.Client:

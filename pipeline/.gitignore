@@ -17,5 +17,3 @@ __pycache__/
 *.egg-info/
 .claude/
 .vscode/
-evals/results/*
-!evals/results/.gitkeep

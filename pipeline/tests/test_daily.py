@@ -2,7 +2,7 @@ from datetime import datetime, timedelta, timezone
 
 from memex.daily import run_feed, url_key
 from memex.db.store import Store
-from memex.schemas import Document, TriageItem
+from memex.schemas import Document, Grade
 from memex.sources.registry import Source
 from memex.sources.rss import FeedEntry
 from memex.summarize.backend import LLMError
@@ -18,14 +18,15 @@ def entry(slug, days_old=1, body=BODY, host="x.dev", title=None):
     return FeedEntry(title or f"Post {slug}", f"https://{host}/{slug}", NOW - timedelta(days=days_old), body)
 
 
-def fake_triage(rel_by_slug=None, number=None):
-    def triage(doc: Document):
+def fake_grade(quality_by_slug=None, number=None):
+    def grade(doc: Document):
         slug = doc.url.rsplit("/", 1)[-1]
         summary = "A summary with no figures." + (f" It reports {number} percent." if number else "")
-        return TriageItem(title=doc.title, url=doc.url, type="article", topics=["t"], summary_2_lines=summary, why_it_matters="w",
-                          relevance=(rel_by_slug or {}).get(slug, 3), is_promotional=False, confidence="high", category="applied_guide", breakthrough=False,
-                          open_source=False, highlight_note="", doc_id=doc.id, source=doc.source_id)
-    return triage
+        return Grade(domain="systems", topics=["performance"], category="core_engineering", type="article",
+                     quality=(quality_by_slug or {}).get(slug, 4), confidence="high", is_promotional=False, breakthrough=False,
+                     open_source=False, highlight_note="", summary_2_lines=summary, why_it_matters="w",
+                     doc_id=doc.id, source=doc.source_id, title=doc.title, url=doc.url)
+    return grade
 
 
 def run(tmp_path, feeds, **kw):
@@ -35,11 +36,11 @@ def run(tmp_path, feeds, **kw):
 
 def test_window_cap_and_ranking(tmp_path):
     feeds = {A.url: [entry("old", days_old=9), entry("p1", 1), entry("p2", 2), entry("p3", 2)], B.url: [entry("q1", 1)]}
-    rep, _ = run(tmp_path, feeds, days=3, per_source_cap=2, triage=fake_triage({"q1": 5, "p1": 1}))
+    rep, _ = run(tmp_path, feeds, days=3, per_source_cap=2, grade=fake_grade({"q1": 5, "p1": 3}))
     slugs = [f.item.url.rsplit("/", 1)[-1] for f in rep.ranked()]
     assert "old" not in slugs  # outside the window
     assert len(slugs) == 3 and rep.over_cap == 1  # A had 3 new in window, cap 2
-    assert slugs[0] == "q1"  # highest relevance first
+    assert slugs[0] == "q1"  # highest quality first
     assert rep.entries_in_window == 4
 
 
@@ -48,7 +49,7 @@ def test_second_run_is_idempotent(tmp_path):
     store = Store(tmp_path / "t.sqlite")
     calls = []
     kw = dict(store=store, sources=[A, B], now=NOW, fetch=lambda u: feeds[u], log=lambda m: None,
-              triage=lambda d: calls.append(d.id) or fake_triage()(d))
+              grade=lambda d: calls.append(d.id) or fake_grade()(d))
     first = run_feed(**kw)
     second = run_feed(**kw)
     assert len(first.items) == 2 and len(second.items) == 0 and len(calls) == 2 and second.already_seen == 2
@@ -58,7 +59,7 @@ def test_skip_decisions_and_retry_rules(tmp_path):
     summary_only = entry("short", body="<p>teaser</p>")
     feeds = {A.url: [summary_only, entry("cut", body="<p>Teaser</p><a>Continue reading on Medium</a>")], B.url: []}
     store = Store(tmp_path / "t.sqlite")
-    base = dict(store=store, sources=[A, B], now=NOW, fetch=lambda u: feeds[u], log=lambda m: None, triage=fake_triage())
+    base = dict(store=store, sources=[A, B], now=NOW, fetch=lambda u: feeds[u], log=lambda m: None, grade=fake_grade())
     rep = run_feed(ensure=lambda d: (None, "blocked"), **base)
     assert rep.skipped["blocked"] == 1 and rep.skipped["paywalled"] == 1
     assert not store.seen(url_key(summary_only.link))  # transient: retried next run
@@ -77,13 +78,31 @@ def test_model_error_is_not_marked_seen_and_feed_error_does_not_stop_run(tmp_pat
         return [entry("q1", host="b.dev")]
 
     store = Store(tmp_path / "t.sqlite")
-    rep = run_feed(store=store, sources=[A, B], now=NOW, fetch=fetch, triage=boom, log=lambda m: None)
+    rep = run_feed(store=store, sources=[A, B], now=NOW, fetch=fetch, grade=boom, log=lambda m: None)
     assert [e[0] for e in rep.feed_errors] == ["a"] and len(rep.llm_errors) == 1 and not store.seen(url_key("https://b.dev/q1"))
+
+
+def test_rejected_articles_are_stored_with_why_and_never_graded_again(tmp_path):
+    def grader(doc):
+        return fake_grade({"thin": 2})(doc).model_copy(update={"is_promotional": doc.url.endswith("/launch")})
+
+    feeds = {A.url: [entry("good"), entry("thin"), entry("launch")], B.url: []}
+    calls = []
+    kw = dict(store=Store(tmp_path / "t.sqlite"), sources=[A, B], now=NOW, fetch=lambda u: feeds[u], log=lambda m: None,
+              grade=lambda d: calls.append(d.url) or grader(d))
+    rep = run_feed(**kw)
+    assert [f.item.url.rsplit("/", 1)[-1] for f in rep.items] == ["good"]
+    assert rep.rejected == {"low_quality": 1, "promotional": 1}
+    rows = {r["url"].rsplit("/", 1)[-1]: r for r in kw["store"].articles()}
+    assert rows["good"]["state"] == "admitted" and rows["good"]["topics"] == ["performance"] and rows["good"]["host"] == "x.dev"
+    assert (rows["thin"]["state"], rows["thin"]["reason"]) == ("rejected", "low_quality") and rows["launch"]["reason"] == "promotional"
+    run_feed(**kw)
+    assert len(calls) == 3  # a rejection is final: nothing is graded twice
 
 
 def test_numbers_check_and_duplicate_titles(tmp_path):
     feeds = {A.url: [entry("p1", title="Making Failure Diagnosis Reliable")], B.url: [entry("q1", title="Making failure diagnosis reliable!")]}
-    rep, _ = run(tmp_path, feeds, triage=fake_triage(number=99))
+    rep, _ = run(tmp_path, feeds, grade=fake_grade(number=99))
     assert all(f.unverified == ["99"] for f in rep.items)  # 99 is not in the article; 42 is, but was not claimed
     assert sum(f.duplicate_of is not None for f in rep.items) == 1  # the near-identical second title is marked, not dropped
     assert unverified_numbers("cut by 42 percent in 2026-07", "fell 42% since 2026-07-01 and 7 times") == ["7"]
@@ -103,7 +122,7 @@ OLD2 = Source("old2", "Older Blog", "engineering", "rss", "https://old2.dev/feed
 
 def archive_run(tmp_path, feeds, now=NOW, store=None, **kw):
     store = store or Store(tmp_path / "t.sqlite")
-    base = dict(store=store, sources=[A, OLD, OLD2], now=now, fetch=lambda u: feeds[u], log=lambda m: None, triage=fake_triage())
+    base = dict(store=store, sources=[A, OLD, OLD2], now=now, fetch=lambda u: feeds[u], log=lambda m: None, grade=fake_grade())
     return run_feed(**{**base, **kw}), store
 
 
@@ -115,7 +134,7 @@ def test_a_blog_silent_for_90_days_resurfaces_one_old_post_per_run(tmp_path):
     assert sorted(rep.dormant) == ["old", "old2"]
     assert len(rep.archive_picked) == 1  # limited: one per run, not one per dormant blog
     assert len(rep.items) == 2  # the fresh post plus the single archive pick
-    picked = [r for r in store.items("engineering", "2000-01-01") if r["section"] == "archive"]
+    picked = [r for r in store.articles(state="admitted") if r["via"] == "archive"]
     assert len(picked) == 1 and picked[0]["published"] is not None  # keeps the original date for display
 
 
@@ -133,9 +152,9 @@ def test_archive_rotates_across_blogs_by_day_and_never_repeats_a_post(tmp_path):
 
 def test_an_old_post_the_model_rates_low_is_remembered_and_the_next_source_is_tried(tmp_path):
     feeds = {A.url: [], OLD.url: [entry("o1", 200, host="old.dev")], OLD2.url: [entry("q1", 100, host="old2.dev")]}
-    rep, store = archive_run(tmp_path, feeds, triage=fake_triage({"o1": 2, "q1": 2}), archive_tries=3)
+    rep, store = archive_run(tmp_path, feeds, grade=fake_grade({"o1": 2, "q1": 2}), archive_tries=3)
     assert rep.archive_picked == [] and rep.skipped["archive_not_worth_it"] == 2  # tries are bounded by the number of sources here
-    assert store.seen(url_key("https://old.dev/o1")) and store.seen(url_key("https://old2.dev/q1"))  # not re-triaged tomorrow
+    assert store.seen(url_key("https://old.dev/o1")) and store.seen(url_key("https://old2.dev/q1"))  # not graded again tomorrow
 
 
 def test_archive_can_be_turned_off_and_a_revived_blog_is_not_archived(tmp_path):
@@ -145,9 +164,9 @@ def test_archive_can_be_turned_off_and_a_revived_blog_is_not_archived(tmp_path):
     assert [f.source.id for f in rep.items] == ["old2"]
 
 
-def test_archive_pick_keeps_its_own_section_and_original_date(tmp_path):
+def test_archive_pick_is_marked_as_archive_and_keeps_its_original_date(tmp_path):
     feeds = {A.url: [], OLD.url: [entry("o1", 400, host="old.dev")], OLD2.url: []}
-    _, store = archive_run(tmp_path, feeds, triage=fake_triage({"o1": 5}))
-    rows = store.items("engineering", "2000-01-01")
-    assert len(rows) == 1 and rows[0]["section"] == "archive"  # a high rating must not pull it out of the archive section
+    _, store = archive_run(tmp_path, feeds, grade=fake_grade({"o1": 5}))
+    rows = store.articles()
+    assert len(rows) == 1 and rows[0]["via"] == "archive" and rows[0]["state"] == "admitted"
     assert rows[0]["published"][:4] == str((NOW - timedelta(days=400)).year)  # the original date is kept for display

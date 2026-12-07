@@ -9,7 +9,7 @@ from memex.sources.registry import SOURCES, Source, by_feed
 from memex.sources.rss import FeedEntry
 from memex.sources.sitemap import fetch_sitemap_entries, include_prefixes, parse_sitemap
 
-from tests.test_daily import NOW, fake_triage
+from tests.test_daily import NOW, fake_grade
 
 URLSET = b"""<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
 <url><loc>https://s.dev/news/a</loc><lastmod>2026-11-01</lastmod></url>
@@ -47,18 +47,18 @@ def test_only_included_paths_are_returned_and_an_unchanged_sitemap_costs_nothing
     assert fetch_sitemap_entries(SRC, store, NOW, client) == [] and seen_headers == [None, '"v1"']
 
 
-def watched_run(store, lastmod_days_old, text, triage_calls):
+def watched_run(store, lastmod_days_old, text, grade_calls):
     link = "https://s.dev/news/a"
     entry = FeedEntry("", link, NOW - timedelta(days=lastmod_days_old), "")
     return run_feed(
         store=store, sources=[SRC], now=NOW, days=10, log=lambda m: None, feed="aerospace-defence",
         fetch_sitemap=lambda src, st, now: [entry],
         ensure=lambda d: (d.model_copy(update={"body_text": text, "full_text": True, "title": "Page A"}), "ok"),
-        triage=lambda d: triage_calls.append(d.id) or fake_triage()(d),
+        grade=lambda d: grade_calls.append(d.id) or fake_grade()(d),
     )
 
 
-def test_watched_page_is_only_triaged_when_its_text_really_changed(tmp_path):
+def test_watched_page_is_only_graded_again_when_its_text_really_changed(tmp_path):
     store = Store(tmp_path / "t.sqlite")
     calls: list[str] = []
     assert len(watched_run(store, 5, "Original text. " * 80, calls).items) == 1 and len(calls) == 1  # new
@@ -68,15 +68,15 @@ def test_watched_page_is_only_triaged_when_its_text_really_changed(tmp_path):
     assert len(calls) == 1 and touched.skipped["unchanged"] == 1 and touched.updated == 0
     edited = watched_run(store, 1, "Edited text with news. " * 80, calls)  # a real update
     assert len(calls) == 2 and edited.updated == 1
-    stored = store.items("aerospace-defence", "2000-01-01")
-    assert len(stored) == 1 and stored[0]["title"] == "Page A"  # replaced in place, so the digest still shows it once
+    stored = store.articles()
+    assert len(stored) == 1 and stored[0]["title"] == "Page A"  # replaced in place, so it is stored once
     assert store.page_state(url_key("https://s.dev/news/a"))["lastmod"] == (NOW - timedelta(days=1)).isoformat()
 
 
 def test_transient_failure_on_a_watched_page_is_retried_next_run(tmp_path):
     store = Store(tmp_path / "t.sqlite")
     link = "https://s.dev/news/a"
-    kw = dict(store=store, sources=[SRC], now=NOW, days=10, log=lambda m: None, triage=fake_triage(),
+    kw = dict(store=store, sources=[SRC], now=NOW, days=10, log=lambda m: None, grade=fake_grade(),
               fetch_sitemap=lambda s, st, n: [FeedEntry("", link, NOW - timedelta(days=1), "")])
     run_feed(ensure=lambda d: (None, "blocked"), **kw)
     assert store.page_state(url_key(link)) is None  # nothing recorded, so the next run tries again
