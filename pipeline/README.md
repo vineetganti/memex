@@ -65,6 +65,7 @@ has a budget of 60 calls:
 | Fresh articles from every feed and the discovered sources | up to 45 |
 | Back-dated picks: up to 3 older articles | what is left of the 15 |
 | Feed discovery; on Mondays the review of discovered sources | none |
+| For each reader: learn from what they did with their cards, and pick today's 10 ([`rank/job.py`](src/memex/rank/job.py); Postgres only) | none |
 | One row in `runs` with what the run used | none |
 
 There are about three times more new candidates each day than calls, so they are graded in turn: the feeds
@@ -174,10 +175,12 @@ two-line summary (for picking the day's ten, phase 3).
 | `src/memex/db/pg_store.py` | the same store on Postgres (the shared pool on Supabase) |
 | `src/memex/db/migrate.py` | applies `../supabase/migrations`, recording each in the Supabase CLI's history table |
 | `src/memex/db/legacy.py` | the one-time import of the old pipeline's database |
+| `src/memex/db/readers.py` | the reader's tables on Postgres: what was shown and read in, engagement, the profile and the day's cards out |
+| `src/memex/rank/` | learning and picking: `engagement.py` (a score per card), `taste.py` (the profile), `feed.py` (the day's 10), `job.py` (the morning step); [`docs/HOW-IT-LEARNS.md`](../docs/HOW-IT-LEARNS.md) |
 | `src/memex/parse/` | URL canonicalisation, HTML to text, links, paywall and redirect handling |
 | `src/memex/sources/` | the seed registry; RSS, sitemap, listing-page and hub readers; the NITI and EDGAR adapters (`adapters.py`); feed discovery and the weekly review (`discover.py`); full-text fetching |
 | `src/memex/summarize/` | the locked-down `claude -p` backend, the prompt, the grading call, the admission rule and the number check |
 | `tests/` | unit tests, with no network and no model calls; the Postgres ones need `TEST_DATABASE_URL` |
-| `evals/` | the model-choice and domain-gate evals and their results |
+| `evals/` | the model-choice, domain-gate and taste-check evals and their results |
 | `scripts/probe_feeds.py` | checks candidate engineering feeds |
 | `docs/sources.md` | research notes on sources |

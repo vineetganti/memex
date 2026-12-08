@@ -8,7 +8,8 @@
    between the feeds by daily.priority_order. What the budget does not reach waits for the next run.
 4. Back-dated picks with what is left of BACKDATED_CALLS after step 2: up to ARCHIVE_PICKS older articles.
 5. Feed discovery (bounded by discover.py's limits), and on Mondays (IST) the review of discovered sources.
-6. One row in `runs` with what the run used, which the app reads for its "Updated 05:31" line.
+6. On Postgres, for each reader: learn from what they did with their cards, and pick today's (rank/job.py).
+7. One row in `runs` with what the run used, which the app reads for its "Updated 05:31" line.
 
 The Claude budget is the subscription's: FRESH_CALLS + BACKDATED_CALLS = 60 calls a day at most.
 
@@ -152,10 +153,12 @@ def summarise(report: Report, legacy: Counter, *, dry_run: bool, synced: int, fo
 
 def healthy(summary: dict) -> bool:
     """A run failed when no source could be read, when Claude refused in a way that stopped grading (a rejected token,
-    the usage limit), or when every grading call failed: the job then exits with an error so the failure is seen, and
+    the usage limit), when every grading call failed, or when the day's cards could not be picked: the job then exits with an error so the failure is seen, and
     the app keeps showing yesterday's cards."""
     calls = sum(summary["calls"].values())
-    return summary["sources"]["ok"] > 0 and not summary["stopped"] and not (calls and summary["model_errors"] >= calls)
+    picked = not any(e.startswith("rank:") for e in summary["errors"])
+    return (summary["sources"]["ok"] > 0 and not summary["stopped"] and picked
+            and not (calls and summary["model_errors"] >= calls))
 
 
 def run_daily(store: PoolStore | None = None, *, now: datetime | None = None, dry_run: bool = False, review: bool | None = None,
@@ -188,7 +191,17 @@ def run_daily(store: PoolStore | None = None, *, now: datetime | None = None, dr
                 changes = discover.review(store, now=now)
             except Exception as ex:  # noqa: BLE001 -- as for discovery
                 errors.append(f"review: {type(ex).__name__}")
+    cards = None
+    if not dry_run and hasattr(store, "conn"):  # the reader's tables exist only on Postgres (Supabase)
+        from memex.rank.job import learn_and_pick
+
+        try:
+            cards = learn_and_pick(store, now, log=log)
+        except Exception as ex:  # noqa: BLE001 -- recorded and fails the run: without it there are no cards today
+            errors.append(f"rank: {type(ex).__name__}: {str(ex)[:120]}")
+            log(f"Picking the cards failed: {type(ex).__name__}: {str(ex)[:200]}")
     summary = summarise(report, legacy, dry_run=dry_run, synced=synced, found=found, changes=changes, errors=errors)
+    summary["feed"] = cards
     summary["usage"] = _usage_since(usage_offset)  # the whole run's, legacy grading included
     if not dry_run:
         store.save_run(started_at=started, ok=healthy(summary), summary=summary)

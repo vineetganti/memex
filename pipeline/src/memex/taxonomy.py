@@ -51,6 +51,18 @@ DOMAINS: dict[str, tuple[str, dict[str, str]]] = {
 DOMAIN_KEYS: tuple[str, ...] = (*DOMAINS, "none")  # "none" marks an article outside every domain; it never enters the pool
 TOPIC_KEYS: tuple[str, ...] = tuple(t for _, topics in DOMAINS.values() for t in topics)
 TOPIC_DOMAIN: dict[str, str] = {t: d for d, (_, topics) in DOMAINS.items() for t in topics}
+# Short names for the app's text ("Today leans toward databases, space"; "Why this?"). One per topic above.
+TOPIC_LABELS: dict[str, str] = {
+    "llm-internals": "LLM internals", "ai-research": "AI research", "ai-agents": "AI agents",
+    "ml-infrastructure": "ML infrastructure", "distributed-systems": "distributed systems", "databases": "databases",
+    "infrastructure": "infrastructure", "performance": "performance", "security": "security",
+    "languages": "programming languages", "engineering-at-scale": "engineering at scale", "startups": "startups",
+    "product-engineering": "product engineering", "indian-tech": "Indian tech", "indian-markets": "Indian markets",
+    "global-macro": "the global economy", "energy": "energy", "india-regulation": "Indian regulation",
+    "tech-policy": "tech policy", "space-astronomy": "space", "semiconductors": "chips", "quantum": "quantum",
+    "neuroscience-psychology": "the brain and behaviour", "aerospace": "aerospace", "defence": "defence",
+    "learning-careers": "learning and careers",
+}
 
 # Example headlines for each topic, and subjects outside every domain. The domain gate (embeddings.py) compares a
 # candidate's title and snippet with these and with the topic descriptions above, before anything is fetched or graded.

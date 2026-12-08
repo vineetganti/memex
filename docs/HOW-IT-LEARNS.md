@@ -1,0 +1,170 @@
+# How Memex learns
+
+Memex shows at most 10 articles a day and learns only from what you do with them: how long you actively read and how
+far down you get. There are no ratings and no lists of sources to keep. This page follows one day's loop, then lists
+every number you might want to change, with its file and a safe range.
+
+## The loop
+
+Every morning at 05:00 IST the daily job ([`OPERATIONS.md`](OPERATIONS.md)) first collects and grades new articles
+into the pool. Then, for each reader ([`pipeline/src/memex/rank/job.py`](../pipeline/src/memex/rank/job.py)):
+
+1. **Score yesterday's reading.** Every card ever shown gets a score from the app's records (`reads`, `clears`).
+2. **Rebuild the taste profile** from those scores, plus your old ratings while they still count.
+3. **Pick today's cards** from the pool, unless today already has cards. Store them with the reason for each.
+
+Steps 1 and 2 start from scratch every morning from everything recorded since the last reset. Nothing is updated
+little by little, so a signal is never counted twice, and Reset or Restore only has to move one timestamp.
+
+## 1. From reading to a score
+
+The app records each opening of an article. Active time pauses after 45 s without a touch or a scroll, and while the
+app is in the background. It also records the furthest point you reached on the first page. From those
+([`rank/engagement.py`](../pipeline/src/memex/rank/engagement.py)):
+
+- **Expected time** `T` = words ÷ 230 a minute, kept between 30 s and 20 min. An article with no word count is taken
+  as a 4-minute read.
+- **Time share** `t` = active time ÷ `T`, at most 1. **Depth** `d` = furthest point ÷ 0.8 (80% down counts as the end),
+  at most 1.
+- **Completion** `c = min(t, d)`. A phone left open does not count as reading, and neither does a flick to the bottom.
+
+| What happened to a card | Score |
+|---|---|
+| Opened, but less than 10 s of reading in all | −0.5 |
+| `c` below 0.15 (glanced) | −0.2 |
+| `c` 0.15–0.4 (skimmed) | +0.2 |
+| `c` 0.4–0.75 (read) | +0.6 |
+| `c` 0.75 or more (read to the end) | +1.0 |
+| Opened again on a later day, saved, shared | +0.3 each, the score at most 1.0 |
+| Not opened, but shown above a card you opened | −0.1 |
+| Not opened, then cleared | −0.1 |
+| Not opened, below the last card you opened | no signal (you may never have seen it) |
+| A day you did not open the app | no signal |
+
+Several openings of one article add up: their active time is summed and the deepest point counts. The scores are
+stored in `engagement`, with how each was reached (`parts`: `c`, `t`, `d`, the band and any bonuses).
+
+## 2. The taste profile
+
+[`rank/taste.py`](../pipeline/src/memex/rank/taste.py) turns the scores into four kinds of pieces, stored in
+`taste_points` and `taste_arms`:
+
+| Piece | What it captures | Fades with |
+|---|---|---|
+| Up to 5 **interest points**: weighted k-means of the vectors of articles you read well | what you like over weeks | 30-day half-life |
+| A **focus point**: the good reads of the last 3 days | what you are into right now | gone after 3 days |
+| An **avoid point**: bounces, glances, cards passed over or cleared | what you skip | 30-day half-life |
+| **Counters**, Beta(α, β), per topic, domain, source, category, length band (under 5, 5–15, over 15 minutes) and age (fresh or back-dated) | the kind of article you finish | 30-day half-life |
+
+A signal weighs its score times 0.5 ^ (age in days ÷ half-life). A good read adds its weight to α of each of its
+counters and to the interest points; a poor one adds to β and to the avoid point. Counters start at Beta(1, 1), so a
+topic you have never met is an open question, not a dislike. The number of interest points grows with your good reads
+(√(n ÷ 2), from 1 up to 5).
+
+The vectors come from the local embedding model of each article's title and two-line summary
+([`embeddings.py`](../pipeline/src/memex/embeddings.py)), so "close" means "about the same thing".
+
+**Day one.** Your 94 ratings from the old pipeline seed the profile: top +1, good +0.5, skip −0.5. They fade with a
+7-day half-life counted from when the profile started, so within about two weeks the profile comes from your reading
+alone. Seeded from four fifths of those ratings, the profile ranks the remaining fifth at AUC 0.795
+([`evals/README.md`](../pipeline/evals/README.md#taste-check-does-the-profile-rank-liked-articles-above-skipped-ones)).
+
+## 3. Picking the day's cards
+
+[`rank/feed.py`](../pipeline/src/memex/rank/feed.py) picks from the admitted articles you have never been shown:
+
+| Slot | Cards | Which articles |
+|---|---|---|
+| Fresh | 6 | published (or graded, without a date) in the last 7 days, quality 3 or more; 4 or more once at least 30 fresh articles reach 4 |
+| Back-dated | 3 | older than 14 days, quality 4 or more, and fitting about as well as today's fresh picks. A slot nothing older fills goes to another fresh pick |
+| Explore | 1 | quality 4 or more, from the topic you have seen least; placed at a random position from the 4th down |
+
+The score of a fresh or back-dated pick:
+
+```
+  0.30 interest + 0.20 focus − 0.20 avoid     closeness to the profile's points, as a percentile among today's candidates
++ 0.10 topic + 0.05 category + 0.05 length + 0.05 source     a random draw from each counter
++ 0.05 quality  (+ 0.05 freshness, fresh slots only)
+```
+
+A **draw** is a random sample from a counter, so a little-known topic sometimes wins and gets tested. The draws are
+seeded by the reader and the date, so a run repeated on the same day picks the same cards.
+
+Then:
+
+- **Variety.** Each pick is marked down by 0.15 × its closeness to the cards already chosen. At most 2 cards come from
+  one source, and at most 3 carry one topic.
+- **No repeats.** An article is never shown to you twice, whatever the day (the database refuses it).
+- **No padding.** When the pool is thin, there are fewer than 10 cards.
+- **Order.** Personal picks by score, the explore card placed among them.
+
+The explore card is the control: personal picks should be read more deeply than it is. If they are not, the profile
+is not helping.
+
+**"Why this?"** Each card keeps its reason (`feed_items.why`). The reason is one of these, in order:
+
+1. A liked read it is close to (similarity 0.70 or more): "Close to "…", which you finished".
+2. A counter that trusts its kind: "You finish long reads", "You tend to finish what you open on databases", "You
+   often finish pieces from …".
+3. Its quality.
+
+The explore card says "Something different: …". The reason also keeps the score's parts, to see later what drove a pick.
+
+**The header.** `feed_notes` holds the topics today's cards share with your good reads of the last 3 days ("Today
+leans toward databases, space"), and yesterday's counts: shown, opened, finished, cleared.
+
+## Clear, Reset and Restore
+
+- **Clear today's cards** (the app writes a row in `clears`). It hides the cards you have not opened. Undo within 5 s
+  marks the row `undone`. No replacements come: new cards arrive tomorrow. Each cleared card that was never opened
+  scores −0.1, and none comes back.
+- **Reset what Memex learned** calls the database function `reset_taste(mode)`:
+  - `'scratch'` starts from nothing;
+  - `'seed'` starts from your old ratings again.
+
+  It saves the profile to `taste_snapshots`, empties `engagement`, `taste_points` and `taste_arms`, and sets
+  `readers.taste_reset_at` to now. From then on the morning steps ignore everything recorded before that time.
+  Today's cards stay; tomorrow's come from the reset profile.
+- **Restore previous profile** calls `restore_taste(snapshot_id)` with a snapshot from the last 7 days. It puts the
+  profile back and moves `taste_reset_at` back. Nothing recorded is ever deleted, so the reading done in between
+  counts again the next morning.
+
+Both functions act only on the signed-in reader's rows
+([`supabase/migrations/20261208160000_reader.sql`](../supabase/migrations/20261208160000_reader.sql)).
+
+## Tuning
+
+All of these are module constants. Change one, run the tests (`pytest` in `pipeline/`), and watch the next week's
+reading. Phase 5 tunes them on two weeks of real use.
+
+| What | Constant | File | Now | Safe range |
+|---|---|---|---|---|
+| Reading speed | `WORDS_PER_MINUTE` | `rank/engagement.py` | 230 | 180–300 |
+| A bounce | `BOUNCE_MS` | `rank/engagement.py` | 10 s | 5–20 s |
+| Where the end is | `END_DEPTH` | `rank/engagement.py` | 0.8 | 0.6–0.95 |
+| Score bands | `BANDS`, `FINISHED`, `BOUNCE`, `BONUS`, `PASSED_OVER`, `CLEARED` | `rank/engagement.py` | the table above | keep them in order, between −1 and 1 |
+| How long tastes last | `HALF_LIFE_DAYS` | `rank/taste.py` | 30 | 14–90 |
+| How long the old ratings last | `SEED_HALF_LIFE_DAYS` | `rank/taste.py` | 7 | 3–14 |
+| "Right now" | `FOCUS_DAYS` | `rank/taste.py` | 3 | 1–7 |
+| Interest points | `MAX_INTEREST` | `rank/taste.py` | 5 | 3–8 |
+| The slot split | `SLOTS` | `rank/feed.py` | 6 / 3 / 1 | 10 in all; keep explore at 1 |
+| Fresh and back-dated ages | `FRESH_DAYS`, `BACKDATED_DAYS` | `rank/feed.py` | 7, 14 | 3–14, 14–60 |
+| Quality floors | `FRESH_MIN_QUALITY`, `RAISED_MIN_QUALITY`, `RAISE_WHEN`, `BACKDATED_MIN_QUALITY`, `EXPLORE_MIN_QUALITY` | `rank/feed.py` | 3, 4, 30, 4, 4 | 3–5 |
+| Score weights | `WEIGHTS` | `rank/feed.py` | the formula above | each 0–0.5; avoid stays negative |
+| Variety | `SAMENESS`, `MAX_PER_SOURCE`, `MAX_PER_TOPIC` | `rank/feed.py` | 0.15, 2, 3 | 0–0.4, 1–3, 2–5 |
+| Back-dated fit | `BACKDATED_FIT_MARGIN` | `rank/feed.py` | 0.05 | 0–0.15 |
+| "Close to …" | `CLOSE_ENOUGH` | `rank/feed.py` | 0.70 | 0.65–0.85 (on this model, unrelated articles are about 0.53 alike) |
+
+## How it is checked
+
+- **The score table, the profile and the picking** are tested without a database
+  ([`tests/test_learning.py`](../pipeline/tests/test_learning.py), [`tests/test_feed.py`](../pipeline/tests/test_feed.py)).
+  The tests cover exactly 6 / 3 / 1, the back-dated age and quality, the caps, no padding, and the explore topic.
+  They also check that finishing database pieces and bouncing off markets one day gives more database cards and fewer
+  markets cards the next. Over 14 simulated days, a reader who finishes two topics finishes 56% of the personal cards
+  with learning, against about 33% without it.
+- **The whole morning step on Postgres** ([`tests/test_rank_job.py`](../pipeline/tests/test_rank_job.py)): two
+  mornings with reading in between, a second run on the same day, Clear, Reset, and the seed.
+- **The reader tables' security** ([`tests/test_reader_tables.py`](../pipeline/tests/test_reader_tables.py)): each
+  signed-in user reaches only their own rows, and only the columns the app may change. Reset and Restore are tested
+  there too.

@@ -13,7 +13,9 @@ about 4 seconds for each Claude call, at most 60 calls. What one run does, step 
 Each run adds one row to the `runs` table in Supabase: `ok`, and a `summary` holding the calls made, the articles
 admitted and the sources that failed, each with the error's type and HTTP status (`HTTPStatusError 403` means the site
 refuses the request, often because it blocks GitHub's servers; `ReadTimeout` means it was slow). A source that fails
-with a 403 run after run is parked in `pipeline/src/memex/sources/registry.py`, never worked around. The app's "Updated 05:31" line comes from the newest row with `ok = true`.
+with a 403 run after run is parked in `pipeline/src/memex/sources/registry.py`, never worked around. `feed` counts the
+readers, the cards picked for each and the cards each learned from ([`HOW-IT-LEARNS.md`](HOW-IT-LEARNS.md)). The
+app's "Updated 05:31" line comes from the newest row with `ok = true`.
 
 ## Secrets
 
@@ -54,6 +56,7 @@ A red run in the Actions tab, and an email from GitHub, mean one of these:
 | `The run failed: grading stopped, 401: Claude rejected the token` (or 403) | the token is wrong (a piece missing, or a line break or space copied with it), expired or revoked. The `Claude: signed in with oauth_token` line above it does not prove the token works: it only shows that the secret is set | renew it (below), copying the token as one line |
 | `The run failed: grading stopped, 429: ... usage limit was reached` | the subscription's usage limit was reached, often by other use the same day | nothing: the next run grades what was missed |
 | `The run failed: ... every grading call failed` | each call failed for its own reason, shown in the `model error` lines above | read those lines; a run that fails this way two days running needs a look on a computer |
+| `Picking the cards failed: ...` (and an error starting `rank:` in the summary) | a bug or a database problem in the morning's learn-and-pick step; the pool was still graded and stored | run **Daily** again by hand: it grades nothing twice and picks the cards only if today has none; if it repeats, look at the error on a computer |
 | `The run failed: no source could be read` | the runner had no network, or the feeds library broke | run it again by hand; if it repeats, run `memex daily --dry-run` on a computer |
 
 In each case the app keeps showing the last good day's cards.
