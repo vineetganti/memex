@@ -1,6 +1,8 @@
 """The `memex` command line.
 
-`memex daily` fetches the seed feeds, grades what is new and stores it (in Postgres when DATABASE_URL is set).
+`memex daily` is the daily job (ingest.py): every feed, the old pipeline's ungraded articles, back-dated picks and
+feed discovery, within the day's Claude budget, stored in Postgres when DATABASE_URL is set. `--feed NAME` runs one feed
+instead, with no budget unless `--max-calls` gives one. `--dry-run` reports what a run would do and changes nothing.
 `memex grade URL` grades one article and prints the result without storing it (to check the prompt or the model by hand).
 `memex migrate` applies supabase/migrations to the DATABASE_URL database.
 `memex import OLD_DB` copies the old pipeline's SQLite database into that database, once."""
@@ -21,21 +23,52 @@ def _database_url() -> str:
     return settings.database_url
 
 
-def _daily(args: argparse.Namespace) -> None:
-    from memex.config import settings
-    from memex.daily import run_feed
-    from memex.db.store import open_store
+def _check_auth() -> None:
+    """Stop before any work when Claude is not on the subscription. Prints only the method, never the account."""
+    from memex.summarize.backend import ClaudeCliBackend, LLMError
 
-    print("Pool:", f"Postgres at {urlsplit(settings.database_url).hostname}" if settings.database_url else "local SQLite file")
-    report = run_feed(args.feed, days=args.days, per_source_cap=args.cap, max_docs=args.max_docs, archive_per_run=args.archive,
-                      refresh=args.refresh, store=open_store())
-    print(f"\n{len(report.items)} articles graded in {report.seconds:.0f}s | skipped {dict(report.skipped) or 'none'} | "
-          f"model errors {len(report.llm_errors)} | feed errors {report.feed_errors or 'none'} | usage {report.usage}")
-    if report.llm_errors:  # the count alone hides the cause; show each distinct reason once
-        print(f"\n{len(report.llm_errors)} model calls failed. Reasons (first {MAX_REASONS_SHOWN} distinct):")
-        for reason, n in Counter(msg for _, msg in report.llm_errors).most_common(MAX_REASONS_SHOWN):
+    try:
+        status = ClaudeCliBackend().check_auth()
+    except LLMError as e:
+        sys.exit(f"Claude is not ready: {e}")
+    print(f"Claude: signed in with {status['authMethod']}")
+
+
+def _show_errors(llm_errors: list[tuple[str, str]]) -> None:
+    if llm_errors:  # the count alone hides the cause; show each distinct reason once
+        print(f"\n{len(llm_errors)} model calls failed. Reasons (first {MAX_REASONS_SHOWN} distinct):")
+        for reason, n in Counter(msg for _, msg in llm_errors).most_common(MAX_REASONS_SHOWN):
             print(f"  x{n}: {reason}")
         print("These articles were not marked as seen, so the next run tries them again.")
+
+
+def _daily(args: argparse.Namespace) -> None:
+    import json
+
+    from memex.config import settings
+    from memex.db.store import open_store
+
+    print("Pool:", f"Postgres at {urlsplit(settings.database_url).hostname}" if settings.database_url else "local SQLite file",
+          "(dry run: nothing is written)" if args.dry_run else "")
+    if not args.dry_run:
+        _check_auth()
+    if args.feed == "all":
+        from memex.ingest import healthy, run_daily
+
+        summary = run_daily(open_store(), dry_run=args.dry_run)
+        print("\n" + json.dumps(summary, indent=2))
+        if not args.dry_run and not healthy(summary):
+            sys.exit("The run failed: no source could be read, or every grading call failed (see the errors above).")
+        return
+    from memex.daily import run_feed
+
+    report = run_feed(args.feed, days=args.days, per_source_cap=args.cap, max_docs=args.max_docs, archive_per_run=args.archive,
+                      max_calls=args.max_calls, dry_run=args.dry_run, refresh=args.refresh, store=open_store())
+    verb = "would be graded" if args.dry_run else "graded"
+    print(f"\n{len(report.items)} articles admitted, calls {verb} {dict(report.calls)}, {report.over_budget} over the budget,"
+          f" in {report.seconds:.0f}s | skipped {dict(report.skipped) or 'none'} | model errors {len(report.llm_errors)} |"
+          f" feed errors {report.feed_errors or 'none'} | usage {report.usage}")
+    _show_errors(report.llm_errors)
 
 
 def _grade(args: argparse.Namespace) -> None:
@@ -133,13 +166,17 @@ def main() -> None:
     parser = argparse.ArgumentParser(prog="memex")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    daily = sub.add_parser("daily", help="fetch the seed feeds, grade what is new and store it")
-    daily.add_argument("--feed", default="engineering")
-    daily.add_argument("--days", type=int, default=3, help="only entries from the last N days")
-    daily.add_argument("--cap", type=int, default=5, help="max new entries per source per run")
-    daily.add_argument("--max-docs", type=int, default=60, help="max documents per run")
-    daily.add_argument("--archive", type=int, default=1, help="back-dated posts to resurface per run: older posts of any feed, and Hacker News evergreen (0 = none)")
-    daily.add_argument("--refresh", action="store_true", help="grade items already seen in the window again (after a prompt change)")
+    daily = sub.add_parser("daily", help="the daily job: every feed within the day's Claude budget (or one feed with --feed)")
+    daily.add_argument("--feed", default="all", help="all (the daily job, default) or one feed: engineering, markets, hubs, ...")
+    daily.add_argument("--dry-run", action="store_true", help="fetch the feeds and run the free checks; fetch no page, call no"
+                       " model, write nothing, and report what a run would grade")
+    one = daily.add_argument_group("one feed (--feed NAME); the daily job sets these itself")
+    one.add_argument("--days", type=int, default=3, help="only entries from the last N days")
+    one.add_argument("--cap", type=int, default=5, help="max new entries per source per run")
+    one.add_argument("--max-docs", type=int, default=60, help="max documents looked at per run")
+    one.add_argument("--max-calls", type=int, help="max grading calls (default: no limit)")
+    one.add_argument("--archive", type=int, default=1, help="back-dated posts to resurface per run: older posts of any feed, and Hacker News evergreen (0 = none)")
+    one.add_argument("--refresh", action="store_true", help="grade items already seen in the window again (after a prompt change)")
     daily.set_defaults(func=_daily)
 
     grade = sub.add_parser("grade", help="grade one article and print the result without storing it")

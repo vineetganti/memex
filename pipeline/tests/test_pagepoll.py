@@ -53,5 +53,5 @@ def test_page_source_is_new_only_and_goes_through_the_daily_run(tmp_path):
 def test_registry_page_sources_all_have_include_prefixes_and_a_depth():
     pages = [s for s in SOURCES if s.kind == "page" and s.feed in ("engineering", "science") and s.status in ("verified", "candidate") and s.active]
     assert len(pages) >= 7 and all(s.include and s.depth for s in pages)
-    assert {"anthropic", "meta-ai", "linkedin", "uber", "notion", "ibm-quantum", "bps-digest", "tsmc-news"} <= {s.id for s in pages}
+    assert {"anthropic", "meta-ai", "linkedin", "uber", "notion", "ibm-quantum", "bps-digest"} <= {s.id for s in pages}
     assert {"pragmatic-engineer", "google-quantum-ai", "space-india", "bharat-shakti", "space-com"} <= {s.id for s in SOURCES if s.kind == "rss"}

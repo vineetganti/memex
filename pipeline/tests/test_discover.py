@@ -41,7 +41,17 @@ def test_the_registry_seeds_the_table_once(store):
     assert first > 100 and discover.sync_registry(store) == 0
     rows = {r["id"]: r for r in store.sources()}
     assert rows["hn"]["state"] == "active" and rows["hn"]["origin"] == "seed" and rows["sebi"]["kind"] == "rss"
-    assert "rbi-notifications" not in rows and "tldr" not in rows  # parked and email sources are not read
+    assert rows["rbi-notifications"]["state"] == "blocked" and "tldr" not in rows  # parked: recorded as blocked; email: never
+
+
+def test_a_seed_row_the_registry_changed_is_updated(store, monkeypatch):
+    discover.sync_registry(store)
+    rows = discover.registry_rows()
+    moved = next(r for r in rows if r["id"] == "hn") | {"url": "https://hn.example/new", "host": "hn.example", "state": "blocked"}
+    monkeypatch.setattr(discover, "registry_rows", lambda: [moved if r["id"] == "hn" else r for r in rows])
+    assert discover.sync_registry(store) == 0
+    hn = next(r for r in store.sources() if r["id"] == "hn")
+    assert (hn["url"], hn["host"], hn["state"]) == ("https://hn.example/new", "hn.example", "blocked")
 
 
 def test_a_feed_is_found_from_the_alternate_link_and_must_read(tmp_path):

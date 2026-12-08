@@ -83,7 +83,7 @@ def test_migrations_apply_once_and_lock_every_table(pg_conn):
     assert migrate(pg_conn) == []  # the session fixture applied them all
     rls = dict(pg_conn.execute("select relname, relrowsecurity from pg_class"
                                " where relnamespace = 'public'::regnamespace and relkind = 'r'").fetchall())
-    assert set(rls) >= {"articles", "seen_urls", "page_state", "http_validators", "legacy_ratings", "sources"}
+    assert set(rls) >= {"articles", "seen_urls", "page_state", "http_validators", "legacy_ratings", "sources", "runs"}
     assert all(rls.values())  # row-level security on every table: the app's keys see nothing without a policy
     versions = [r[0] for r in pg_conn.execute("select version from supabase_migrations.schema_migrations order by version")]
     assert versions == sorted(p.stem.split("_", 1)[0] for p in MIGRATIONS.glob("*.sql"))

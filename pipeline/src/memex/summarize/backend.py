@@ -6,6 +6,7 @@ Safety posture (documents are untrusted input):
 - output must validate against a JSON schema, and callers validate again with pydantic
 - ANTHROPIC_API_KEY is stripped from the child's environment, because an API key silently
   overrides the subscription and bills the API instead
+- error messages have email addresses taken out, since the daily job's logs are public
 """
 import glob
 import json
@@ -143,14 +144,14 @@ class ClaudeCliBackend:
             except subprocess.TimeoutExpired:
                 raise LLMError(f"claude -p timed out after {self.timeout_s}s")
         if proc.returncode != 0:
-            raise LLMError(f"claude -p exited {proc.returncode}: {(proc.stderr or proc.stdout)[:500]}")
+            raise LLMError(f"claude -p exited {proc.returncode}: {_redact((proc.stderr or proc.stdout)[:500])}")
 
         result = self._parse(proc.stdout)
         if result.get("is_error"):
-            raise LLMError(f"claude reported an error: {str(result.get('result'))[:500]}")
+            raise LLMError(f"claude reported an error: {_redact(str(result.get('result'))[:500])}")
         data = result.get("structured_output")
         if data is None:  # docs: a run without valid structured output has no such field
-            raise LLMError(f"no structured_output in response; text was: {str(result.get('result'))[:300]!r}")
+            raise LLMError(f"no structured_output in response; text was: {_redact(str(result.get('result'))[:300])!r}")
 
         out = LLMResult(
             data=data, model=model, cost_usd=result.get("total_cost_usd"),
@@ -165,7 +166,7 @@ class ClaudeCliBackend:
         try:
             parsed = json.loads(stdout)
         except json.JSONDecodeError:
-            raise LLMError(f"claude -p did not return JSON: {stdout[:300]!r}")
+            raise LLMError(f"claude -p did not return JSON: {_redact(stdout[:300])!r}")
         if isinstance(parsed, list):  # some output modes return an event list; take the result event
             parsed = next((e for e in reversed(parsed) if isinstance(e, dict) and e.get("type") == "result"), {})
         return parsed

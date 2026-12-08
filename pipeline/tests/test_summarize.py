@@ -73,3 +73,11 @@ def test_check_auth_accepts_the_subscription_login_and_the_setup_token_and_never
     with pytest.raises(LLMError) as err:  # unreadable output is quoted in the error, with any email masked
         backend(FakeRunner("Logged in as someone@example.com")).check_auth()
     assert "someone@example.com" not in str(err.value) and "<email>" in str(err.value)
+
+
+def test_error_messages_never_carry_an_email_since_the_daily_logs_are_public():
+    for runner in (FakeRunner(returncode=1, stderr="token for someone@example.com expired"),
+                   FakeRunner(json.dumps({"is_error": True, "result": "account someone@example.com is over its limit"}))):
+        with pytest.raises(LLMError) as err:
+            run(runner)
+        assert "@" not in str(err.value) and "<email>" in str(err.value)

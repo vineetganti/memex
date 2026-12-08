@@ -13,7 +13,7 @@ os.environ["DATABASE_URL"] = ""
 
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 TEST_DB = "memex_test"  # the Postgres tests only ever write here, never to the database named in TEST_DATABASE_URL
-POOL_TABLES = "articles, seen_urls, page_state, http_validators, legacy_ratings, sources"
+POOL_TABLES = "articles, seen_urls, page_state, http_validators, legacy_ratings, sources, runs"
 
 
 def words_embed(texts) -> np.ndarray:

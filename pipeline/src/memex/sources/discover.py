@@ -1,11 +1,12 @@
 """Sources that look after themselves: no list to maintain by hand.
 
-- sync_registry: the registry's usable sources go into the `sources` table once (origin 'seed', state 'active').
+- sync_registry: the registry's sources go into the `sources` table (origin 'seed', state 'active', or 'blocked' when
+  the registry has parked them), and a seed row the registry has changed since (a new feed url, a parked site) is updated.
 - discover: a site that a graded article came from, and that no source covers, is searched for its feed (the page's
   `<link rel="alternate">` tag) and joins on probation. Candidates are well-graded articles that hubs brought in
   (Hacker News, Lobsters), since those come from sites the registry has never listed. Limits: at most
-  NEW_PER_WEEK new sources a week, MAX_SOURCES discovered in all, MAX_PER_RUN a run (one page fetch each, robots.txt
-  respected).
+  NEW_PER_WEEK new sources a week, MAX_SOURCES discovered in all, MAX_PER_RUN a run, with at most MAX_TRIES_PER_RUN
+  sites looked at (one page fetch each, robots.txt respected).
 - review: once a week it moves a discovered source to dormant when it is silent for DORMANT_DAYS or when too few of
   its articles are admitted, and to blocked when most of what it offers is paywalled or refused. A probation source
   becomes active after 3 good reads, which needs the app's reading data (phase 3); until then a probation source is
@@ -21,13 +22,14 @@ from urllib.parse import urljoin, urlsplit
 import httpx
 from bs4 import BeautifulSoup
 
-from memex.db.store import PoolStore
+from memex.db.store import SOURCE_FIELDS, PoolStore
 from memex.sources.article import USER_AGENT, _robots_ok
 from memex.sources.registry import READABLE, SOURCES, Source
 from memex.sources.rss import FeedEntry, fetch_entries
 
 NEW_PER_WEEK = 10
 MAX_PER_RUN = 5
+MAX_TRIES_PER_RUN = 20  # pages fetched to look for a feed, per run
 MAX_SOURCES = 200
 MIN_QUALITY = 4  # an article must be graded this well for its site to be looked at
 DORMANT_DAYS = 90
@@ -65,13 +67,22 @@ def slug(host: str) -> str:
 
 def registry_rows() -> list[dict]:
     return [{"id": s.id, "name": s.name, "url": s.url, "host": host_of(s.url), "kind": s.kind, "feed": s.feed, "origin": "seed",
-             "state": "active", "note": s.note}
-            for s in SOURCES if s.status in ("verified", "candidate") and s.active and s.kind in READABLE]
+             "state": "blocked" if s.status == "parked" else "active", "note": s.note}
+            for s in SOURCES if s.status in ("verified", "candidate", "parked") and s.active and s.kind in READABLE]
 
 
 def sync_registry(store: PoolStore) -> int:
-    """Seed the table with the registry's usable sources. Sources already in it are left as they are."""
-    return store.add_sources(registry_rows())
+    """Bring the table's seed rows in line with the registry: add the new ones, update the changed ones. Returns how many
+    were added."""
+    rows = registry_rows()
+    added = store.add_sources(rows)
+    have = {s["id"]: s for s in store.sources(origin="seed")}
+    for row in rows:
+        old = have.get(row["id"])
+        changed = {k: row[k] for k in SOURCE_FIELDS if old and old[k] != row[k]}
+        if changed:
+            store.update_source(row["id"], changed)
+    return added
 
 
 def known_hosts(store: PoolStore) -> set[str]:
@@ -125,7 +136,7 @@ def discover(store: PoolStore, *, now: datetime | None = None, client: httpx.Cli
     try:
         for a in sorted(store.articles(state="admitted"), key=lambda r: -(r["quality"] or 0)):
             host = host_of(a["url"])
-            if len(added) >= room:
+            if len(added) >= room or len(tried) >= MAX_TRIES_PER_RUN:
                 break
             if (a["source_id"] not in hubs or (a["quality"] or 0) < MIN_QUALITY or host in tried or not host
                     or any(covers(k, host) for k in known | SKIP_HOSTS)):

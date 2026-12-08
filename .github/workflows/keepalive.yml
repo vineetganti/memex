@@ -1,0 +1,24 @@
+# GitHub turns off the scheduled workflows of a public repository after 60 days without a commit. Once a month this
+# turns them on again through the API, which restarts that count without a commit.
+name: Keep the schedule on
+
+on:
+  schedule:
+    - cron: "0 6 1 * *"  # the 1st of each month
+  workflow_dispatch:
+
+permissions:
+  actions: write
+
+jobs:
+  enable:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          for wf in daily.yml keepalive.yml; do
+            gh api -X PUT "repos/$REPO/actions/workflows/$wf/enable"
+          done

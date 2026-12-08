@@ -38,6 +38,10 @@ class PoolStore(Protocol):
     def sources(self, *, origin: str | None = None, states: tuple[str, ...] | None = None) -> list[dict]: ...
     def set_source_state(self, source_id: str, state: str, note: str) -> None: ...
     def source_stats(self) -> dict[str, dict]: ...
+    def update_source(self, source_id: str, fields: dict) -> None: ...
+    def pending_articles(self, limit: int) -> list[dict]: ...
+    def set_article_state(self, url_key: str, state: str, reason: str) -> None: ...
+    def save_run(self, *, started_at: str, ok: bool, summary: dict) -> None: ...
 
 
 def open_store() -> PoolStore:
@@ -63,12 +67,17 @@ CREATE TABLE IF NOT EXISTS http_validators (
 CREATE TABLE IF NOT EXISTS sources (
     id TEXT PRIMARY KEY, name TEXT, url TEXT, host TEXT, kind TEXT, feed TEXT, origin TEXT, state TEXT, found_on TEXT,
     note TEXT NOT NULL DEFAULT '', added_at TEXT, reviewed_at TEXT);
+CREATE TABLE IF NOT EXISTS legacy_ratings (
+    url_key TEXT PRIMARY KEY, rating INTEGER NOT NULL, rated_at TEXT);
+CREATE TABLE IF NOT EXISTS runs (
+    id INTEGER PRIMARY KEY, started_at TEXT NOT NULL, finished_at TEXT NOT NULL, ok INTEGER NOT NULL, summary TEXT NOT NULL);
 """
 ARTICLE_COLUMNS = ("url_key, doc_id, source_id, url, host, title, published, graded_at, domain, topics, category, type, quality,"
                    " confidence, is_promotional, breakthrough, open_source, highlight_note, summary, why, unverified_numbers, state,"
                    " reason, via")
 FLAGS = ("is_promotional", "breakthrough", "open_source")
 VECTORS = ("title_vec", "embedding")  # float32 bytes here; vector(384) columns in Postgres
+SOURCE_FIELDS = ("name", "url", "host", "kind", "feed", "state", "note")  # what update_source may change
 
 
 def _blob(vector: np.ndarray | None) -> bytes | None:
@@ -148,7 +157,7 @@ class Store:
         cols = [c[0] for c in cur.description]
         rows = [dict(zip(cols, r)) for r in cur.fetchall()]
         for r in rows:
-            r["topics"], r["unverified_numbers"] = json.loads(r["topics"]), json.loads(r["unverified_numbers"])
+            r["topics"], r["unverified_numbers"] = json.loads(r["topics"] or "[]"), json.loads(r["unverified_numbers"] or "[]")
             r.update({f: bool(r[f]) for f in FLAGS})
         return rows
 
@@ -213,3 +222,33 @@ class Store:
             stats.setdefault(sid, {"graded": 0, "admitted": 0, "newest": None})
             stats[sid].update(handled=handled, unreadable=unreadable or 0)
         return stats
+
+    def pending_articles(self, limit: int) -> list[dict]:
+        """Articles still to be graded (the old pipeline's), the ones the owner rated first (best rating first), then the
+        newest. Keys: url_key, source_id, url, title, published, rating."""
+        cur = self.db.execute(
+            "SELECT a.url_key, a.source_id, a.url, a.title, a.published, r.rating FROM articles a"
+            " LEFT JOIN legacy_ratings r ON r.url_key = a.url_key WHERE a.state = 'pending'"
+            " ORDER BY r.rating IS NULL, r.rating DESC, a.published IS NULL, a.published DESC, a.rowid LIMIT ?", (limit,))
+        cols = [c[0] for c in cur.description]
+        return [dict(zip(cols, r)) for r in cur.fetchall()]
+
+    def set_article_state(self, url_key: str, state: str, reason: str) -> None:
+        """For an article that cannot be graded (its page is gone or paywalled): kept, with the reason, never retried."""
+        with self._lock:
+            self.db.execute("UPDATE articles SET state = ?, reason = ? WHERE url_key = ?", (state, reason, url_key))
+            self.db.commit()
+
+    def save_run(self, *, started_at: str, ok: bool, summary: dict) -> None:
+        with self._lock:
+            self.db.execute("INSERT INTO runs (started_at, finished_at, ok, summary) VALUES (?, ?, ?, ?)",
+                            (started_at, time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime()), int(ok), json.dumps(summary)))
+            self.db.commit()
+
+    def update_source(self, source_id: str, fields: dict) -> None:
+        """Change a source's description (name, url, host, kind, feed, state, note), as the registry now has it."""
+        cols = [c for c in fields if c in SOURCE_FIELDS]
+        with self._lock:
+            self.db.execute(f"UPDATE sources SET {', '.join(f'{c} = ?' for c in cols)} WHERE id = ?",
+                            [fields[c] for c in cols] + [source_id])
+            self.db.commit()

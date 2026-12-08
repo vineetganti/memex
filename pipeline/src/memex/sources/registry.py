@@ -138,7 +138,7 @@ MARKETS_AND_POLICY: list[Source] = [
 # (id, name, topic, url, status, note). Topic is the section: litho | space | astronomy | psychology | quantum | ocw | arxiv
 _SCIENCE: list[tuple[str, str, str, str, str, str]] = [
     ("nasa-news", "NASA news", "space", "https://www.nasa.gov/feed/", "verified", "10 entries, full text in feed"),
-    ("esa-space-science", "ESA space science", "space", "https://www.esa.int/rssfeed/Our_Activities/Space_Science", "verified", "summaries"),
+    ("esa-space-science", "ESA top news", "space", "https://www.esa.int/rssfeed/TopNews", "verified", "summaries; the Space_Science feed is gone (404 on 2026-12-08), TopNews is mostly space science"),
     ("spacenews", "SpaceNews", "space", "https://spacenews.com/feed/", "verified", "trade news, not a primary source; some items paywalled"),
     ("planetary-society", "The Planetary Society", "space", "https://www.planetary.org/rss/articles", "verified", "feed gives titles only (about 100 chars); fetch the page"),
     ("eso-press", "ESO press releases", "astronomy", "https://www.eso.org/public/news/feed/", "verified", "low volume (1 in 30 days)"),
@@ -165,7 +165,7 @@ _SCIENCE: list[tuple[str, str, str, str, str, str]] = [
     ("quantum-frontiers", "Quantum Frontiers (Caltech IQIM)", "quantum", "https://quantumfrontiers.com/feed/", "verified", "researcher blog"),
     ("scott-aaronson", "Shtetl-Optimized (Scott Aaronson)", "quantum", "https://scottaaronson.blog/?feed=rss2", "verified", "researcher blog; opinionated"),
     ("aws-quantum", "AWS Quantum Technologies blog", "quantum", "https://aws.amazon.com/blogs/quantum-computing/feed/", "verified", "vendor blog; 2 in 30 days"),
-    ("mit-news", "MIT News", "ocw", "https://news.mit.edu/rss/feed", "verified", "stands in for OCW, which has no live feed; 50 entries in 30 days, general MIT news"),
+    ("mit-news", "MIT News", "ocw", "https://news.mit.edu/rss/feed", "parked", "403 to the pipeline since 2026-12-08 (not evaded); stood in for OCW, which has no live feed"),
     ("arxiv-quant-ph", "arXiv quant-ph", "arxiv", "https://rss.arxiv.org/rss/quant-ph", "candidate", "arXiv feeds were EMPTY when probed (Tuesday 05:00 UTC, between announcements); not yet seen with items. Abstracts only; high volume needs a cap"),
     ("arxiv-astro-ph-im", "arXiv astro-ph.IM", "arxiv", "https://rss.arxiv.org/rss/astro-ph.IM", "candidate", "empty when probed (see arxiv-quant-ph)"),
     ("arxiv-astro-ph-ep", "arXiv astro-ph.EP", "arxiv", "https://rss.arxiv.org/rss/astro-ph.EP", "candidate", "empty when probed"),
@@ -195,8 +195,8 @@ SCIENCE_PAGES: list[Source] = [
            include=("/quantum/blog/",), depth=3, note="no feed; articles are /quantum/blog/<slug>"),
     Source("bps-digest", "BPS Research Digest", "science", "page", "https://www.bps.org.uk/research-digest", "psychology", "candidate",
            include=("/research-digest/",), depth=2, note="no feed; articles are /research-digest/<slug>"),
-    Source("tsmc-news", "TSMC press room", "science", "page", "https://pr.tsmc.com/english/latest-news", "litho", "candidate",
-           include=("/english/news/",), depth=3, note="no feed (/rss 404); articles are /english/news/<number>; 11 links live 2026-11-11"),
+    Source("tsmc-news", "TSMC press room", "science", "page", "https://pr.tsmc.com/english/latest-news", "litho", "parked",
+           include=("/english/news/",), depth=3, note="403 to the pipeline since 2026-12-08 (not evaded); no feed, articles are /english/news/<number>"),
 ]
 
 

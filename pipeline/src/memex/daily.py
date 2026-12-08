@@ -5,6 +5,14 @@
 Idempotent: every handled URL goes into the seen-set, so a second run only touches new items. Transient failures
 (network errors, LLM errors) are NOT marked seen and are retried next run; deliberate skips (paywalled, robots,
 too short) are marked seen so they are not retried every day.
+
+A grading call is the scarce resource, so a run can be given a budget (max_calls). Candidates are then graded in
+priority_order, which shares the budget fairly between feeds, and the ones left over wait for the next run. A dry run
+(dry_run=True) fetches the feeds and runs the free checks, then counts what it would fetch and grade, with no page
+fetch, model call or write.
+
+Called by: ingest.py (the daily job, over every feed), cli.py (`memex daily --feed`). Tests: tests/test_daily.py,
+tests/test_ingest.py and the source tests.
 """
 import hashlib
 import json
@@ -29,7 +37,7 @@ from memex.sources.article import ensure_full_text
 from memex.sources.discover import discovered_sources
 from memex.sources.hubs import fetch_hub, fetch_hub_archive
 from memex.sources.pagepoll import fetch_page_entries
-from memex.sources.registry import READABLE, Source, by_feed
+from memex.sources.registry import FEEDS, READABLE, Source, by_feed
 from memex.sources.rss import FeedEntry, entry_to_document, fetch_entries
 from memex.sources.sitemap import fetch_sitemap_entries, include_prefixes
 from memex.summarize.backend import LLMError
@@ -46,6 +54,7 @@ TRANSIENT = {"blocked", "error"}  # retried next run; everything else is a final
 DORMANT_DAYS = 90  # a feed whose newest post is older than this is dormant: all its posts are back-dated candidates
 ARCHIVE_AGE_DAYS = 14  # an active source's posts older than this are back-dated candidates, as the back-dated slot needs
 ARCHIVE_MIN_QUALITY = 4  # an old post is only worth resurfacing if it would qualify for a back-dated slot
+ALL = "all"  # every feed, with the discovered sources
 
 
 def url_key(url: str) -> str:
@@ -75,6 +84,9 @@ class Report:
     archive_picked: list[str] = field(default_factory=list)  # urls of this run's back-dated picks
     rejected: Counter = field(default_factory=Counter)  # graded but kept out of the pool, by reason
     llm_errors: list[tuple[str, str]] = field(default_factory=list)
+    calls: Counter = field(default_factory=Counter)  # grading calls made (a dry run: that would be made): fresh, backdated
+    over_budget: int = 0  # candidates left for a later run because the budget was spent
+    archive_lists: int = 0  # lists of back-dated candidates found
     items: list[FeedItem] = field(default_factory=list)
     seconds: float = 0.0
     usage: dict = field(default_factory=dict)
@@ -129,6 +141,55 @@ class Screen:
         return self.embed([article_text(item.title, item.summary_2_lines)])[0]
 
 
+class ReadOnlyStore:
+    """The store a dry run uses: reads go to the real store, writes go nowhere."""
+
+    WRITES = frozenset({"set_page_state", "set_http_validators", "mark_seen", "save_article", "set_title_vectors", "add_sources",
+                        "set_source_state", "update_source", "set_article_state", "save_run"})
+
+    def __init__(self, store: PoolStore):
+        self._store = store
+
+    def __getattr__(self, name: str):
+        if name in self.WRITES:
+            return lambda *args, **kwargs: 0  # add_sources reports how many it added: none
+        return getattr(self._store, name)
+
+
+def feed_sources(feed: str, store: PoolStore) -> list[Source]:
+    """The sources a run over `feed` reads: a feed's usable sources, the discovered ones, or (ALL) both."""
+    if feed == "discovered":
+        return discovered_sources(store)
+    feeds = [f for f in FEEDS if f != "discovered"] if feed == ALL else [feed]
+    registry = [s for f in feeds for s in by_feed(f, usable_only=True) if s.kind in READABLE]
+    return registry + (discovered_sources(store) if feed == ALL else [])
+
+
+def _round_robin(queues: list[list]) -> list:
+    out: list = []
+    for i in range(max((len(q) for q in queues), default=0)):
+        out += [q[i] for q in queues if i < len(q)]
+    return out
+
+
+def priority_order(lists: list[tuple[Source, list[FeedEntry]]], now: datetime) -> list[tuple[Source, FeedEntry]]:
+    """The order candidates are graded in, so that a short budget is shared fairly. The feeds (engineering, markets,
+    science and the rest) take turns, one candidate each per round, so the 54 engineering blogs cannot crowd out the
+    few markets and policy sources; within a feed its sources take turns, each in its own order (newest first, a hub's
+    best first), the one with the newest post first. The feed that starts each round moves on by one every day."""
+    by_feed: dict[str, list[list[tuple[Source, FeedEntry]]]] = {}
+    for src, entries in lists:
+        if entries:
+            by_feed.setdefault(src.feed, []).append([(src, e) for e in entries])
+
+    def newest(queue: list[tuple[Source, FeedEntry]]) -> datetime:
+        return max((e.date for _, e in queue if e.date), default=datetime.min.replace(tzinfo=timezone.utc))
+
+    feeds = sorted(by_feed)
+    shift = now.toordinal() % len(feeds) if feeds else 0
+    return _round_robin([_round_robin(sorted(by_feed[f], key=newest, reverse=True)) for f in feeds[shift:] + feeds[:shift]])
+
+
 def _final_skip(store: PoolStore, report: "Report", src: Source, entry: FeedEntry, key: str, why: str) -> None:
     """A decision that holds: remembered as seen, so the entry is not looked at again (a watched page: until it changes)."""
     report.skipped[why] += 1
@@ -150,7 +211,7 @@ def _page_changed(store: PoolStore, entry: FeedEntry) -> bool:
 
 
 def _archive_picks(archive: list[tuple[Source, list[FeedEntry]]], *, store: PoolStore, report: Report, feed: str, now: datetime,
-                   per_run: int, tries: int, screen: Screen, ensure, grade, log) -> None:
+                   per_run: int, tries: int, screen: Screen, ensure, grade, log, dry_run: bool = False) -> None:
     """Resurface up to `per_run` back-dated posts, one list per turn, starting at a different list each day (so no source
     dominates). A list is a dormant feed, an active feed's or sitemap's posts older than ARCHIVE_AGE_DAYS, or one of
     Hacker News's evergreen searches.
@@ -183,6 +244,10 @@ def _archive_picks(archive: list[tuple[Source, list[FeedEntry]]], *, store: Pool
                 _final_skip(store, report, src, entry, key, "near_duplicate")
                 continue
         attempts += 1
+        if dry_run:  # a real run would fetch and grade this one
+            report.calls["backdated"] += 1
+            picked += 1
+            continue
         doc = entry_to_document(src, entry)
         if doc is None:
             store.mark_seen(key, src.id, entry.link, entry.title, "skipped:paywalled")
@@ -198,6 +263,7 @@ def _archive_picks(archive: list[tuple[Source, list[FeedEntry]]], *, store: Pool
             if earlier:
                 _final_skip(store, report, src, entry, key, "near_duplicate")
                 continue
+        report.calls["backdated"] += 1
         try:
             item = grade(doc)
         except (LLMError, ValidationError) as ex:
@@ -224,7 +290,7 @@ def _archive_picks(archive: list[tuple[Source, list[FeedEntry]]], *, store: Pool
 
 def run_feed(
     feed: str = "engineering", days: int = 3, per_source_cap: int = 5, max_docs: int = 60, *,
-    archive_per_run: int = 1, archive_tries: int = 3,
+    archive_per_run: int = 1, archive_tries: int = 3, max_calls: int | None = None, dry_run: bool = False,
     refresh: bool = False, store: PoolStore | None = None, sources: list[Source] | None = None, now: datetime | None = None,
     fetch: Callable[[str], list[FeedEntry]] = fetch_entries,
     fetch_sitemap: Callable[[Source, PoolStore, datetime], list[FeedEntry]] = fetch_sitemap_entries,
@@ -238,6 +304,8 @@ def run_feed(
     log: Callable[[str], None] = print,
 ) -> Report:
     store = store or open_store()
+    if dry_run:
+        store = ReadOnlyStore(store)
     screen = Screen(store, embed or embeddings.default_embed)
     now = now or datetime.now(timezone.utc)
     report = Report(feed=feed, days=days)
@@ -248,8 +316,7 @@ def run_feed(
     pending: list[tuple[Source, list[FeedEntry]]] = []
     archive: list[tuple[Source, list[FeedEntry]]] = []  # lists of back-dated candidates, for _archive_picks
     adapters: dict[str, Adapter] = {}  # they build their own documents in the second loop
-    for src in (sources if sources is not None else discovered_sources(store) if feed == "discovered"
-                else [s for s in by_feed(feed, usable_only=True) if s.kind in READABLE]):
+    for src in (sources if sources is not None else feed_sources(feed, store)):
         try:
             if src.kind == "adapter":
                 adapters[src.id] = open_adapter(src)
@@ -292,21 +359,24 @@ def run_feed(
     for src, e in flat:
         if e.link in stopped:
             _final_skip(store, report, src, e, url_key(e.link), "outside_domains")
-    candidates: list[tuple[Source, FeedEntry]] = []
+    capped: list[tuple[Source, list[FeedEntry]]] = []
     for src, new in pending:
         new = [e for e in new if e.link not in stopped]
         if src.kind != "hub":  # a hub lists its best first (points, upvotes); everything else goes newest first
             new.sort(key=lambda e: e.date or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
         cap = src.cap or per_source_cap
         report.over_cap += max(0, len(new) - cap)  # not marked seen: picked up on a later run
-        candidates += [(src, e) for e in new[:cap]]
-    candidates.sort(key=lambda p: p[1].date or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
+        capped.append((src, new[:cap]))
+    candidates = priority_order(capped, now)
     report.over_cap += max(0, len(candidates) - max_docs)
     candidates = candidates[:max_docs]
     log(f"fetched {report.sources_ok} feeds ({len(report.feed_errors)} failed): {report.entries_in_window} entries in the last {days} days, "
         f"{report.already_seen} already seen, {len(candidates)} to process")
 
     for i, (src, entry) in enumerate(candidates, 1):
+        if max_calls is not None and report.calls["fresh"] >= max_calls:
+            report.over_budget = len(candidates) - i + 1  # not marked seen: graded on a later run while still new
+            break
         key = url_key(entry.link)
         watched = src.kind in WATCHED
         lastmod = entry.date.isoformat() if entry.date else None
@@ -316,6 +386,9 @@ def run_feed(
             if earlier:
                 _final_skip(store, report, src, entry, key, "near_duplicate")
                 continue
+        if dry_run:  # a real run would fetch this one and, unless it is unreadable, grade it
+            report.calls["fresh"] += 1
+            continue
         if src.kind == "adapter":  # a report's PDF or a filing: read by the source's own module, never as a page
             doc, why = adapters[src.id].document(entry)
         else:
@@ -342,6 +415,7 @@ def run_feed(
             if earlier:
                 _final_skip(store, report, src, entry, key, "near_duplicate")
                 continue
+        report.calls["fresh"] += 1
         try:
             item = grade(doc)
         except (LLMError, ValidationError) as ex:  # not marked seen: graded again next run
@@ -362,9 +436,10 @@ def run_feed(
             continue
         report.items.append(FeedItem(item, src, doc.published, unverified))
         log(f"  [{i}/{len(candidates)}] q{item.quality} {src.id:16} {item.title[:70]}")
-    if archive and archive_per_run > 0:
+    report.archive_lists = len(archive)
+    if archive and archive_per_run > 0 and archive_tries > 0:
         _archive_picks(archive, store=store, report=report, feed=feed, now=now, per_run=archive_per_run, tries=archive_tries,
-                       screen=screen, ensure=ensure, grade=grade, log=log)
+                       screen=screen, ensure=ensure, grade=grade, log=log, dry_run=dry_run)
     report.seconds = time.time() - t0
     report.usage = _usage_since(usage_offset)
     return report

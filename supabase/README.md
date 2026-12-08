@@ -8,6 +8,7 @@ applied in name order, each once.
 | [`20261208120000_pool.sql`](migrations/20261208120000_pool.sql) | the shared pool: articles (graded, rejected or pending), the urls already handled, page and feed caches, and the ratings from the old pipeline |
 | [`20261208130000_vectors.sql`](migrations/20261208130000_vectors.sql) | pgvector (in the `extensions` schema) and two vectors per article: its title, and its title with the summary |
 | [`20261208140000_sources.sql`](migrations/20261208140000_sources.sql) | the `sources` table: the registry's sources and the feeds discovery finds, each with a state (active, probation, dormant, blocked) |
+| [`20261208150000_runs.sql`](migrations/20261208150000_runs.sql) | one row per daily run: when, whether it finished, and what it used (counts only); the app's "Updated" line reads it |
 
 ## Applying them
 

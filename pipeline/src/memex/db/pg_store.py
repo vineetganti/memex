@@ -5,6 +5,7 @@ from supabase/migrations (db/migrate.py applies them).
 Every write is one upsert in autocommit mode, so repeating a write after a dropped connection does no harm.
 
 Called by: db/store.py (open_store), cli.py (migrate, import) and the Postgres tests."""
+import json
 import threading
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
@@ -12,6 +13,7 @@ from urllib.parse import urlsplit
 import numpy as np
 import psycopg
 
+from memex.db.store import SOURCE_FIELDS
 from memex.schemas import Grade
 
 ARTICLE_SELECT = ("url_key, doc_id, source_id, url, host, title, published_at, graded_at, domain, topics, category, type, quality,"
@@ -175,3 +177,28 @@ class PgStore:
             stats[sid].update(handled=handled, unreadable=unreadable)
         return stats
 
+    def pending_articles(self, limit: int) -> list[dict]:
+        """Articles still to be graded (the old pipeline's), the ones the owner rated first (best rating first), then the
+        newest. Keys: url_key, source_id, url, title, published, rating."""
+        cur = self._exec("select a.url_key, a.source_id, a.url, a.title, a.published_at, r.rating from articles a"
+                         " left join legacy_ratings r on r.url_key = a.url_key where a.state = 'pending'"
+                         " order by r.rating is null, r.rating desc, a.published_at desc nulls last, a.id limit %s", (limit,))
+        cols = [c.name for c in cur.description]
+        rows = [dict(zip(cols, values, strict=True)) for values in cur.fetchall()]
+        for r in rows:
+            r["published"] = _iso(r.pop("published_at"))
+        return rows
+
+    def set_article_state(self, url_key: str, state: str, reason: str) -> None:
+        """For an article that cannot be graded (its page is gone or paywalled): kept, with the reason, never retried."""
+        self._exec("update articles set state = %s, reason = %s where url_key = %s", (state, reason, url_key))
+
+    def save_run(self, *, started_at: str, ok: bool, summary: dict) -> None:
+        self._exec("insert into runs (started_at, ok, summary) values (%s, %s, %s::jsonb)",
+                   (datetime.fromisoformat(started_at), ok, json.dumps(summary)))
+
+    def update_source(self, source_id: str, fields: dict) -> None:
+        """Change a source's description (name, url, host, kind, feed, state, note), as the registry now has it."""
+        cols = [c for c in fields if c in SOURCE_FIELDS]
+        self._exec(f"update sources set {', '.join(f'{c} = %s' for c in cols)} where id = %s",
+                   tuple(fields[c] for c in cols) + (source_id,))

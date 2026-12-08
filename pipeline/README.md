@@ -1,10 +1,10 @@
 # Memex pipeline
 
 The Python half of Memex: the daily job that collects articles in the owner's domains and grades each one with Claude
-(`claude -p` on a Claude subscription, never an API key). Later milestones add the shared Postgres pool, new sources,
-learning from reading time and the pick of ten articles a day.
+(`claude -p` on a Claude subscription, never an API key). Phase 3 adds learning from reading time and the pick of ten
+articles a day.
 
-Today it fetches the seed feeds and grades what is new. Two free local checks come first: a domain gate drops headlines
+Every morning it fetches the feeds and grades what is new, within a fixed Claude budget. Two free local checks come first: a domain gate drops headlines
 outside the owner's domains, and a near-duplicate check drops a story the pool already has. Only articles in the owner's
 domains that clear the quality bar enter the pool; the rest are stored with the reason, so nothing is graded twice. The pool lives in Postgres on Supabase
 when `DATABASE_URL` is set, and in a local SQLite file otherwise (tests, offline runs).
@@ -43,12 +43,40 @@ The tests accept only a local server, and they work in their own `memex_test` da
 ## Commands
 
 ```text
-memex daily [--feed engineering] [--days 3] [--cap 5] [--max-docs 60] [--archive 1] [--refresh]
+memex daily [--dry-run]            the daily job: every feed, within the day's Claude budget (see below)
+memex daily --feed NAME [--days 3] [--cap 5] [--max-docs 60] [--max-calls N] [--archive 1] [--refresh] [--dry-run]
+                                    one feed only, with no budget unless --max-calls gives one
 memex sources sync|discover|review|list   the sources table: seed it from the registry, find feeds, retire quiet ones
 memex grade URL [--model MODEL]     grade one article and print the result, without storing it
 memex migrate                       apply ../supabase/migrations to the DATABASE_URL database (each file once)
 memex import OLD_DB                 copy the old pipeline's SQLite database into it, once (running it again adds nothing)
 ```
+
+## The daily job
+
+`memex daily` ([`ingest.py`](src/memex/ingest.py)) is what [`daily.yml`](../.github/workflows/daily.yml) runs at
+05:00 IST. A Claude call is the scarce resource (the subscription's usage is shared with everything else), so the run
+has a budget of 60 calls:
+
+| Step | Calls |
+|---|---|
+| The registry's new or changed sources go into the `sources` table | none |
+| The old pipeline's articles that were never graded: rated ones first (best rating first), then the newest | up to 10, from the back-dated 15, until none are left |
+| Fresh articles from every feed and the discovered sources | up to 45 |
+| Back-dated picks: up to 3 older articles | what is left of the 15 |
+| Feed discovery; on Mondays the review of discovered sources | none |
+| One row in `runs` with what the run used | none |
+
+There are about three times more new candidates each day than calls, so they are graded in turn: the feeds
+(engineering, markets, science and the rest) take one each per round, and within a feed its sources take turns. The 54
+engineering blogs therefore cannot crowd out the few markets and policy sources, and the feed that opens each round
+moves on daily. What the budget does not reach is not marked as seen: it competes again the next day while it is
+still within the 3-day window. A call that fails still counts, so a usage limit cannot turn into a loop.
+
+The run fails (exit 1, a red run in Actions) when no source could be read or when every call failed, for example
+because the token expired; the app then keeps showing yesterday's cards. `memex daily --dry-run` reads the feeds and
+runs the free checks, then reports what it would fetch and grade, with no page fetch, no model call and no write.
+Running the job and renewing the token are in [`docs/OPERATIONS.md`](../docs/OPERATIONS.md).
 
 ## Where articles come from
 
@@ -77,8 +105,9 @@ Friday's papers after the weekend. `memex daily --feed hubs` reads only the hubs
 
 ### Back-dated picks
 
-Every run also resurfaces up to `--archive` older articles (default 1), one list per turn, starting at a different
-list each day, with at most 3 tries so a bad day costs a bounded number of model calls. The lists are:
+Every run also resurfaces older articles, one list per turn, starting at a different list each day, with a bounded
+number of tries so a bad day costs a bounded number of model calls: the daily job takes up to 3 with what is left of
+its 15 back-dated calls, and a one-feed run takes `--archive` (default 1) in at most 3 tries. The lists are:
 
 - the posts older than 14 days of every RSS feed and sitemap (all of a feed's posts once it has been silent for 90
   days), newest first, stored with `via = archive`;
@@ -134,7 +163,8 @@ two-line summary (for picking the day's ten, phase 3).
 | Path | What it does |
 |---|---|
 | `src/memex/cli.py` | the `memex` command |
-| `src/memex/daily.py` | one run over a feed: fetch, skip what was seen, the free checks, get the full text, grade, store |
+| `src/memex/ingest.py` | the daily job: the budget, the old pipeline's pending articles, discovery and the run record |
+| `src/memex/daily.py` | one run over a feed: fetch, skip what was seen, the free checks, the order and the budget, get the full text, grade, store |
 | `src/memex/embeddings.py` | the local embedding model, the domain gate and the near-duplicate check |
 | `src/memex/config.py` | settings from the environment |
 | `src/memex/taxonomy.py` | the owner's domains and topics, with the gate's example headlines and outside subjects |
