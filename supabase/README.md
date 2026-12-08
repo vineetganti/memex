@@ -9,6 +9,7 @@ applied in name order, each once.
 | [`20261208130000_vectors.sql`](migrations/20261208130000_vectors.sql) | pgvector (in the `extensions` schema) and two vectors per article: its title, and its title with the summary |
 | [`20261208140000_sources.sql`](migrations/20261208140000_sources.sql) | the `sources` table: the registry's sources and the feeds discovery finds, each with a state (active, probation, dormant, blocked) |
 | [`20261208150000_runs.sql`](migrations/20261208150000_runs.sql) | one row per daily run: when, whether it finished, and what it used (counts only); the app's "Updated" line reads it |
+| [`20261208160000_reader.sql`](migrations/20261208160000_reader.sql) | the reader's side: a `readers` row per Auth user (made by a trigger), the day's cards (`feed_items`, `feed_notes`), what the app records (`reads`, `impressions`, `clears`), what the job learns (`engagement`, `taste_points`, `taste_arms`, `taste_snapshots`), the functions `reset_taste` and `restore_taste`, and each article's `word_count`. Each table's policies let a signed-in user reach only their own rows |
 
 ## Applying them
 
@@ -30,5 +31,11 @@ throwaway local database (`pipeline/README.md`).
 - This project gives the app's roles (`anon`, `authenticated`) no privileges on new tables: today they get "permission
   denied" on every table. When the app needs to read or write a table, its migration must both grant the privilege
   (for example `grant select on public.articles to authenticated;`) and add a row-level security policy for it.
+  New tables do get `truncate`, `trigger` and `references` for those roles, which row-level security does not cover,
+  so a migration that opens a table to the app revokes everything first (as `20261208160000_reader.sql` does).
+- New functions are not executable by the app's roles: grant `execute` to `authenticated` for the ones it calls, and
+  write them `security definer set search_path = ''`, limited to the rows of the user `auth.uid()` returns.
+- The Postgres tests run on plain Postgres, so `tests/conftest.py` stands in for what Supabase provides: the `anon`
+  and `authenticated` roles, `auth.users`, and `auth.uid()` defined as Supabase defines it.
 - The pipeline connects as the database owner through the Session pooler (port 5432, IPv4), which is what GitHub
   Actions can reach; the direct connection is IPv6 only.

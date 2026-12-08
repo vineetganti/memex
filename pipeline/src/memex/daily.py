@@ -199,6 +199,11 @@ def _final_skip(store: PoolStore, report: "Report", src: Source, entry: FeedEntr
         store.set_page_state(key, entry.date.isoformat() if entry.date else None, None)
 
 
+def word_count(text: str) -> int:
+    """Words in the graded text, stored with the article for its expected reading time (rank/engagement.py)."""
+    return len(text.split())
+
+
 def _page_changed(store: PoolStore, entry: FeedEntry) -> bool:
     """A watched (sitemap) page is worth a look when it was never handled, or its lastmod moved past the one we recorded.
     A page with no lastmod can only be new, never updated."""
@@ -282,13 +287,13 @@ def _archive_picks(archive: list[tuple[Source, list[FeedEntry]]], *, store: Pool
         if reason:
             report.skipped["archive_not_worth_it"] += 1
             store.save_article(url_key=key, grade=item, published=published, unverified=unverified, state="rejected", reason=reason,
-                               via=via, **vectors)
+                               via=via, word_count=word_count(doc.body_text), **vectors)
             store.mark_seen(key, src.id, doc.url, doc.title, "skipped:archive_not_worth_it")
             continue
         report.items.append(FeedItem(item, src, doc.published, unverified))
         report.archive_picked.append(doc.url)
         store.save_article(url_key=key, grade=item, published=published, unverified=unverified, state="admitted", reason=None,
-                           via=via, **vectors)
+                           via=via, word_count=word_count(doc.body_text), **vectors)
         store.mark_seen(key, src.id, doc.url, doc.title, "graded")
         log(f"  [{via}] q{item.quality} {src.id:16} {item.title[:70]}")
         picked += 1
@@ -440,7 +445,7 @@ def run_feed(
         store.save_article(url_key=key, grade=item, published=doc.published.isoformat() if doc.published else None,
                            unverified=unverified, state="rejected" if reason else "admitted", reason=reason,
                            via=src.id if src.kind == "hub" else "seed",
-                           title_vec=title_vec, embedding=screen.article_vector(item))
+                           title_vec=title_vec, embedding=screen.article_vector(item), word_count=word_count(doc.body_text))
         store.mark_seen(key, src.id, doc.url, doc.title, f"rejected:{reason}" if reason else "graded")  # final either way
         if reason:
             report.rejected[reason] += 1

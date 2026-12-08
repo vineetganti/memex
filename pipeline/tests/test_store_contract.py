@@ -58,7 +58,7 @@ def test_articles_round_trip_and_a_later_grade_replaces_the_earlier_one(store):
         "domain": "systems", "topics": ["databases", "performance"], "category": "core_engineering", "type": "article",
         "quality": 5, "confidence": "high", "is_promotional": False, "breakthrough": True, "open_source": False,
         "highlight_note": "n", "summary": "s", "why": "w", "unverified_numbers": [], "state": "admitted", "reason": None,
-        "via": "seed"}
+        "via": "seed", "word_count": None}
     assert [r["url_key"] for r in store.articles(state="rejected")] == ["k2"]
 
 
@@ -178,3 +178,11 @@ def test_a_database_url_pasted_with_its_name_is_refused_without_repeating_it():
     with pytest.raises(ValueError) as err:
         connect("DATABASE_URL=postgresql://u:secret@h/db")
     assert "secret" not in str(err.value)
+
+
+def test_the_word_count_is_stored_and_kept_by_a_regrade_that_does_not_bring_one(store):
+    store.save_article(url_key="k1", grade=grade(), published=None, unverified=[], state="admitted", reason=None, via="seed",
+                       word_count=1200)
+    store.save_article(url_key="k1", grade=grade(quality=5), published=None, unverified=[], state="admitted", reason=None,
+                       via="seed")
+    assert store.articles()[0]["word_count"] == 1200

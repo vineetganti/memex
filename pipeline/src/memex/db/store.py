@@ -29,7 +29,7 @@ class PoolStore(Protocol):
     def mark_seen(self, url_key: str, source_id: str, url: str, title: str, outcome: str) -> None: ...
     def save_article(self, *, url_key: str, grade: Grade, published: str | None, unverified: list[str], state: str,
                      reason: str | None, via: str, title_vec: np.ndarray | None = None,
-                     embedding: np.ndarray | None = None) -> None: ...
+                     embedding: np.ndarray | None = None, word_count: int | None = None) -> None: ...
     def articles(self, *, state: str | None = None) -> list[dict]: ...
     def title_index(self) -> tuple[list[str], list[str], np.ndarray]: ...
     def titles_without_vectors(self) -> list[tuple[str, str]]: ...
@@ -59,7 +59,7 @@ CREATE TABLE IF NOT EXISTS articles (
     url_key TEXT PRIMARY KEY, doc_id TEXT, source_id TEXT, url TEXT, host TEXT, title TEXT, published TEXT, graded_at TEXT,
     domain TEXT, topics TEXT, category TEXT, type TEXT, quality INTEGER, confidence TEXT, is_promotional INTEGER,
     breakthrough INTEGER, open_source INTEGER, highlight_note TEXT, summary TEXT, why TEXT, unverified_numbers TEXT,
-    state TEXT, reason TEXT, via TEXT, title_vec BLOB, embedding BLOB);
+    state TEXT, reason TEXT, via TEXT, title_vec BLOB, embedding BLOB, word_count INTEGER);
 CREATE TABLE IF NOT EXISTS page_state (
     url_key TEXT PRIMARY KEY, lastmod TEXT, text_hash TEXT, checked_at TEXT);
 CREATE TABLE IF NOT EXISTS http_validators (
@@ -74,7 +74,7 @@ CREATE TABLE IF NOT EXISTS runs (
 """
 ARTICLE_COLUMNS = ("url_key, doc_id, source_id, url, host, title, published, graded_at, domain, topics, category, type, quality,"
                    " confidence, is_promotional, breakthrough, open_source, highlight_note, summary, why, unverified_numbers, state,"
-                   " reason, via")
+                   " reason, via, word_count")
 FLAGS = ("is_promotional", "breakthrough", "open_source")
 VECTORS = ("title_vec", "embedding")  # float32 bytes here; vector(384) columns in Postgres
 SOURCE_FIELDS = ("name", "url", "host", "kind", "feed", "state", "note")  # what update_source may change
@@ -93,9 +93,9 @@ class Store:
         self._lock = threading.RLock()
         self.db.executescript(SCHEMA)
         have = {row[1] for row in self.db.execute("PRAGMA table_info(articles)")}
-        for col in VECTORS:  # a file made before the vector columns existed
+        for col, kind in [(v, "BLOB") for v in VECTORS] + [("word_count", "INTEGER")]:  # a file made before these columns
             if col not in have:
-                self.db.execute(f"ALTER TABLE articles ADD COLUMN {col} BLOB")
+                self.db.execute(f"ALTER TABLE articles ADD COLUMN {col} {kind}")
         self.db.commit()
 
     def page_state(self, url_key: str) -> dict | None:
@@ -135,16 +135,20 @@ class Store:
 
     def save_article(self, *, url_key: str, grade: Grade, published: str | None, unverified: list[str], state: str,
                      reason: str | None, via: str, title_vec: np.ndarray | None = None,
-                     embedding: np.ndarray | None = None) -> None:
+                     embedding: np.ndarray | None = None, word_count: int | None = None) -> None:
         """One graded article: state 'admitted' (in the pool) or 'rejected' (reason says why). via says how it was found:
         'seed' (a feed's new post), a hub's id ('hn', 'lobsters', 'hf-papers', 'arxiv'), 'archive' (a back-dated post from a
-        feed or sitemap, older than ARCHIVE_AGE_DAYS) or 'hn-evergreen' (an old, much-upvoted story). A later grade of the same URL replaces it, keeping the vectors it does not bring."""
+        feed or sitemap, older than ARCHIVE_AGE_DAYS) or 'hn-evergreen' (an old, much-upvoted story). word_count is the
+        length of the text that was graded. A later grade of the same URL replaces it, keeping the vectors and word count it
+        does not bring."""
         row = (url_key, grade.doc_id, grade.source, grade.url, urlsplit(grade.url).netloc, grade.title, published,
                time.strftime("%Y-%m-%dT%H:%M:%S"), grade.domain, json.dumps(grade.topics), grade.category, grade.type, grade.quality,
                grade.confidence, int(grade.is_promotional), int(grade.breakthrough), int(grade.open_source), grade.highlight_note,
                grade.summary_2_lines, grade.why_it_matters, json.dumps(unverified), state, reason, via)
         with self._lock:
-            old = self.db.execute("SELECT title_vec, embedding FROM articles WHERE url_key = ?", (url_key,)).fetchone() or (None, None)
+            old = (self.db.execute("SELECT title_vec, embedding, word_count FROM articles WHERE url_key = ?", (url_key,)).fetchone()
+                   or (None, None, None))
+            row += (word_count if word_count is not None else old[2],)
             vectors = (_blob(title_vec) or old[0], _blob(embedding) or old[1])
             self.db.execute(f"INSERT OR REPLACE INTO articles ({ARTICLE_COLUMNS}, {', '.join(VECTORS)})"
                             f" VALUES ({', '.join('?' * (len(row) + 2))})", row + vectors)

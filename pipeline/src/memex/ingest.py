@@ -25,7 +25,15 @@ from pydantic import ValidationError
 
 from memex import embeddings
 from memex.config import settings
-from memex.daily import ALL, TRANSIENT, ReadOnlyStore, Report, _usage_since, run_feed
+from memex.daily import (
+    ALL,
+    TRANSIENT,
+    ReadOnlyStore,
+    Report,
+    _usage_since,
+    run_feed,
+    word_count,
+)
 from memex.db.store import PoolStore, open_store
 from memex.embeddings import DomainGate, article_text, gate_text
 from memex.schemas import Document, Grade
@@ -93,7 +101,8 @@ def grade_legacy(store: PoolStore, *, limit: int, ensure: Callable[[Document], t
         reason = admit(item)
         store.save_article(url_key=key, grade=item, published=row["published"], state="rejected" if reason else "admitted",
                            unverified=unverified_numbers(doc.body_text, f"{item.summary_2_lines} {item.why_it_matters}"),
-                           reason=reason, via="legacy", embedding=embed([article_text(item.title, item.summary_2_lines)])[0])
+                           reason=reason, via="legacy", embedding=embed([article_text(item.title, item.summary_2_lines)])[0],
+                           word_count=word_count(doc.body_text))
         out["rejected" if reason else "admitted"] += 1
         log(f"  [legacy] q{item.quality} {'rejected (' + reason + ')' if reason else 'admitted'}: {item.title[:70]}")
     return out

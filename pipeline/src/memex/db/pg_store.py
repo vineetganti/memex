@@ -19,8 +19,9 @@ from memex.schemas import Grade
 
 ARTICLE_SELECT = ("url_key, doc_id, source_id, url, host, title, published_at, graded_at, domain, topics, category, type, quality,"
                   " confidence, is_promotional, breakthrough, open_source, highlight_note, summary, why, unverified_numbers, state,"
-                  " reason, via")
+                  " reason, via, word_count")
 VECTORS = ("title_vec", "embedding")
+KEPT = VECTORS + ("word_count",)  # a later grade that does not bring these keeps the stored ones
 
 
 def connect(url: str) -> psycopg.Connection:
@@ -88,9 +89,9 @@ class PgStore:
 
     def save_article(self, *, url_key: str, grade: Grade, published: str | None, unverified: list[str], state: str,
                      reason: str | None, via: str, title_vec: np.ndarray | None = None,
-                     embedding: np.ndarray | None = None) -> None:
+                     embedding: np.ndarray | None = None, word_count: int | None = None) -> None:
         """One graded article: state 'admitted' (in the pool) or 'rejected' (reason says why). via says how it was found.
-        A later grade of the same URL replaces the earlier one, keeping the vectors it does not bring."""
+        A later grade of the same URL replaces the earlier one, keeping the vectors and word count it does not bring."""
         row = {"url_key": url_key, "doc_id": grade.doc_id, "source_id": grade.source, "url": grade.url,
                "host": urlsplit(grade.url).netloc, "title": grade.title,
                "published_at": datetime.fromisoformat(published) if published else None,
@@ -99,10 +100,10 @@ class PgStore:
                "is_promotional": grade.is_promotional, "breakthrough": grade.breakthrough, "open_source": grade.open_source,
                "highlight_note": grade.highlight_note, "summary": grade.summary_2_lines, "why": grade.why_it_matters,
                "unverified_numbers": list(unverified), "state": state, "reason": reason, "via": via,
-               "title_vec": _floats(title_vec), "embedding": _floats(embedding)}
+               "title_vec": _floats(title_vec), "embedding": _floats(embedding), "word_count": word_count}
         cols = list(row)
         values = ", ".join("%s::real[]" if c in VECTORS else "%s" for c in cols)
-        updates = ", ".join(f"{c} = coalesce(excluded.{c}, articles.{c})" if c in VECTORS else f"{c} = excluded.{c}"
+        updates = ", ".join(f"{c} = coalesce(excluded.{c}, articles.{c})" if c in KEPT else f"{c} = excluded.{c}"
                             for c in cols if c != "url_key")
         self._exec(f"insert into articles ({', '.join(cols)}) values ({values}) on conflict (url_key) do update set {updates}",
                    tuple(row.values()))

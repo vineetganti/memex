@@ -13,7 +13,25 @@ os.environ["DATABASE_URL"] = ""
 
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 TEST_DB = "memex_test"  # the Postgres tests only ever write here, never to the database named in TEST_DATABASE_URL
-POOL_TABLES = "articles, seen_urls, page_state, http_validators, legacy_ratings, sources, runs"
+POOL_TABLES = ("articles, seen_urls, page_state, http_validators, legacy_ratings, sources, runs, auth.users, readers, feed_items,"
+               " feed_notes, clears, impressions, reads, engagement, taste_points, taste_arms, taste_snapshots")
+
+# What Supabase provides and the migrations rely on, for a plain Postgres test server: the app's roles, Auth's users
+# table and auth.uid(), defined as Supabase defines it (the user id from the request's JWT, set per transaction).
+SUPABASE_STUB = """
+do $$ begin
+  if not exists (select from pg_roles where rolname = 'anon') then create role anon nologin; end if;
+  if not exists (select from pg_roles where rolname = 'authenticated') then create role authenticated nologin; end if;
+end $$;
+create schema auth;
+create table auth.users (id uuid primary key, email text);
+create function auth.uid() returns uuid language sql stable as $f$
+  select coalesce(nullif(current_setting('request.jwt.claim.sub', true), ''),
+                  (nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub'))::uuid
+$f$;
+grant usage on schema auth, public to anon, authenticated;
+"""
+SUPABASE_GRANTS = "grant usage on schema extensions to anon, authenticated;"  # after the migrations make the schema
 
 
 def words_embed(texts) -> np.ndarray:
@@ -56,9 +74,12 @@ def pg_url() -> str:
         conn.execute("drop extension if exists vector cascade")
         conn.execute("drop schema if exists extensions cascade")
         conn.execute("drop schema if exists supabase_migrations cascade")
+        conn.execute("drop schema if exists auth cascade")
         conn.execute("drop schema public cascade")
         conn.execute("create schema public")
+        conn.execute(SUPABASE_STUB)
         migrate(conn)
+        conn.execute(SUPABASE_GRANTS)
     return test_url
 
 
