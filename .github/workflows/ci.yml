@@ -1,6 +1,7 @@
-# The pipeline's tests on every push and pull request, Postgres ones included (a throwaway pgvector database in a
-# service container). No secrets: the tests never call Claude, never download the embedding model and never reach
-# Supabase (pipeline/tests/conftest.py).
+# The pipeline's and the app's tests on every push and pull request. Pipeline: Postgres ones included (a throwaway
+# pgvector database in a service container). No secrets: the tests never call Claude, never download the embedding
+# model and never reach Supabase (pipeline/tests/conftest.py). App: jest (the colour-contrast check among them),
+# TypeScript and expo-doctor.
 name: CI
 
 on:
@@ -38,3 +39,21 @@ jobs:
           cache-dependency-path: pipeline/pyproject.toml
       - run: python -m pip install -e ".[dev]"
       - run: python -m pytest -q
+
+  app:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run typecheck
+      - run: npx --yes expo-doctor
