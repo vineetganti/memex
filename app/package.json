@@ -13,7 +13,8 @@
     "web": "expo start --web",
     "test": "jest",
     "typecheck": "tsc --noEmit",
-    "doctor": "expo-doctor"
+    "doctor": "expo-doctor",
+    "publish-update": "node scripts/publish.mjs"
   },
   "jest": {
     "preset": "jest-expo"

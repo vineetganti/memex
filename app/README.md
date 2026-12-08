@@ -3,10 +3,9 @@
 The iPhone app: Expo (SDK 58), React Native, TypeScript and expo-router. It shows the day's 10 articles picked by the
 pipeline, opens each in a reader, and reports only reading time and scroll depth back.
 
-**Status:** phase 4b in progress. Built: sign-in, Today (with the streak, Clear and "Why this?"), the Reader (reading
-tracker), Saved (by topic or your own collections), Past days and Settings (theme, what Memex learned, Reset and
-Restore, Delete my data). Still to come: the daily notification, offline cache, and `eas update` so it runs with the
-PC off. The look is described in [`docs/DESIGN.md`](../docs/DESIGN.md).
+**Status:** phase 4 is built: sign-in, Today (with the streak, Clear and "Why this?"), the Reader (reading tracker),
+Saved (by topic or your own collections), Past days, Settings (theme, daily reminder, what Memex learned, Reset and
+Restore, Delete my data), offline reading, and publishing with EAS Update so the phone needs no computer. The look is described in [`docs/DESIGN.md`](../docs/DESIGN.md).
 
 ## Sign-in
 
@@ -40,16 +39,38 @@ If the phone cannot reach the computer (Wi-Fi isolation, a firewall), use `npx e
 | `npm test` | unit tests (jest-expo), including the colour-contrast check for every scheme |
 | `npm run typecheck` | TypeScript, no output files |
 | `npm run doctor` | `expo-doctor`: dependency versions and config |
+| `npm run publish-update` | publish an EAS Update (below) |
 
 CI (`.github/workflows/ci.yml`, the `app` job) runs all three on every push.
 
 Add native packages with `npx expo install <package>`, never plain `npm install`, so the version matches the SDK.
 
+## Publishing (no computer needed on the phone)
+
+`npm run publish-update` (or `npm run publish-update -- "what changed"`) sends the app's JavaScript to EAS Update,
+channel and branch `production`, built with the values in `app/.env`. The phone opens it in Expo Go from this link, which always loads the
+newest update (save it, or scan the QR code on the update's page at expo.dev → Projects → memex → Updates → Preview):
+
+```
+exp://u.expo.dev/8bcf3b2a-a230-4ddf-8b5a-56e1f56d9016?runtime-version=exposdk%3A58.0.0&channel-name=production
+```
+
+- **Runtime version.** Expo Go opens only updates whose runtime version names its SDK, so `app.config.ts` sets
+  `exposdk:<SDK>.0.0` from the installed `expo` package. After an SDK upgrade the link's `runtime-version` changes too.
+  When the app is built in Xcode, switch to `runtimeVersion: { policy: "appVersion" }` (docs/HANDOVER.md).
+- **Native changes** (a new native package, `app.config.ts` plugins) cannot be sent as an update; Expo Go must already
+  include them, and the Xcode build needs rebuilding.
+- **What is public.** The update holds the Supabase URL and the publishable key, which are meant for apps; row-level
+  security protects the data. The update link is unlisted but not secret.
+
 ## Layout
 
 | Path | What it holds |
 |---|---|
-| [`app.config.ts`](app.config.ts) | name, bundle id, icons, splash screen, plugins. `npx expo prebuild` turns it into `ios/` (never committed) |
+| [`app.config.ts`](app.config.ts) | name, bundle id, icons, splash screen, plugins, EAS project and runtime version. `npx expo prebuild` turns it into `ios/` (never committed) |
+| [`eas.json`](eas.json) | EAS settings: the `simulator` build profile (phase 7) |
+| [`plugins/`](plugins) | `withoutPushEntitlement.js`: keeps the push entitlement out, so a free Personal Team can sign the app |
+| [`scripts/publish.mjs`](scripts/publish.mjs) | `npm run publish-update` |
 | [`src/app/`](src/app) | routes, one file per screen (expo-router): [`_layout.tsx`](src/app/_layout.tsx) loads fonts, theme and session; `sign-in.tsx`; `(tabs)/` Today (`index`), `saved`, `past`, `settings`; `read/[id].tsx` the Reader; `theme.tsx` the Theme preview |
 | [`src/screens/`](src/screens) | screen bodies, kept out of `src/app/` so they can be reused |
 | [`src/components/`](src/components) | `Txt`, `ArticleCard`, `Button`, `Chips`, `Field`, `Sheet`, `Toast` |

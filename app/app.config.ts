@@ -3,6 +3,14 @@
 // Read by Expo CLI, prebuild and EAS. docs/HANDOVER.md has the steps on the Mac.
 import type { ExpoConfig } from "expo/config";
 
+// The Expo project (expo.dev) that EAS Update publishes to. Not a secret.
+const projectId = "8bcf3b2a-a230-4ddf-8b5a-56e1f56d9016";
+
+// Expo Go opens published updates whose runtime version names its SDK ("exposdk:58.0.0"), so until the app is built
+// in Xcode the runtime version follows the installed expo package. The Xcode build switches to { policy: "appVersion" }
+// (docs/HANDOVER.md), so its updates match the app version instead.
+const sdkMajor = (require("expo/package.json") as { version: string }).version.split(".")[0];
+
 // Xcode's free Personal Team needs a bundle id no one else uses: set IOS_BUNDLE_ID in .env (com.<you>.memex).
 const bundleId = process.env.IOS_BUNDLE_ID?.trim() || "com.vineetganti.memex"; // an empty value counts as unset
 
@@ -49,6 +57,9 @@ const config: ExpoConfig = {
     "./plugins/withoutPushEntitlement.js",
     ["expo-notifications", { enableBackgroundRemoteNotifications: false }], // local notifications only (src/lib/notify.ts)
   ],
+  runtimeVersion: `exposdk:${sdkMajor}.0.0`,
+  updates: { url: `https://u.expo.dev/${projectId}` },
+  extra: { eas: { projectId } },
   experiments: {
     typedRoutes: true,
   },
