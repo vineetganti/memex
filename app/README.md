@@ -48,7 +48,9 @@ Add native packages with `npx expo install <package>`, never plain `npm install`
 ## Publishing (no computer needed on the phone)
 
 `npm run publish-update` (or `npm run publish-update -- "what changed"`) sends the app's JavaScript to EAS Update,
-channel and branch `production`, built with the values in `app/.env`. The phone opens it in Expo Go from this link, which always loads the
+channel and branch `production`, built with the values in `app/.env`. Use the script, not `eas update` on its own: with
+`--environment` EAS does not build the local `.env` into the update, so the script passes the values in and then checks
+the uploaded bundle contains them (it stops with an error if not). The phone opens it in Expo Go from this link, which always loads the
 newest update (save it, or scan the QR code on the update's page at expo.dev → Projects → memex → Updates → Preview):
 
 ```
