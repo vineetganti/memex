@@ -8,6 +8,7 @@ import { ArticleCard, type CardData } from "@/components/ArticleCard";
 import { Button } from "@/components/Button";
 import { Chips } from "@/components/Chips";
 import { Txt } from "@/components/Txt";
+import { supabase } from "@/lib/supabase";
 import { lowest } from "@/theme/contrast";
 import { type Mode, useTheme } from "@/theme/ThemeProvider";
 import { SCHEME_ORDER, SCHEMES } from "@/theme/schemes";
@@ -79,6 +80,7 @@ export function ThemePreview() {
       </View>
 
       <Button title={`Use ${current.label}`} onPress={() => setScheme(scheme)} />
+      <Button kind="plain" title="Sign out" onPress={() => supabase.auth.signOut()} />
     </ScrollView>
   );
 }

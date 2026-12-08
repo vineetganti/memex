@@ -3,8 +3,23 @@
 The iPhone app: Expo (SDK 58), React Native, TypeScript and expo-router. It shows the day's 10 articles picked by the
 pipeline, opens each in a reader, and reports only reading time and scroll depth back.
 
-**Status:** phase 4a, the design checkpoint. The app opens on the Theme preview; Today, the Reader, Past days, Saved and
-Settings come in phase 4b. The look is described in [`docs/DESIGN.md`](../docs/DESIGN.md).
+**Status:** phase 4b in progress: sign-in is built and opens the Theme preview; Today, the Reader, Past days, Saved and
+Settings come next. The look is described in [`docs/DESIGN.md`](../docs/DESIGN.md).
+
+## Sign-in
+
+One user, made by hand; no one else can make an account. Email and password, because Supabase's built-in mail cannot
+send sign-in codes without your own SMTP server, and a password needs no mail at all. In the Supabase dashboard:
+
+1. **Authentication → Sign In / Providers → Email:** keep Email on; turn **off** "Allow new users to sign up".
+2. **Authentication → Users → Add user → Create new user:** your email, a strong password, **Auto Confirm User** on. A
+   trigger makes your `readers` row.
+3. **`app/.env`** (copy [`.env.example`](.env.example)): `EXPO_PUBLIC_SUPABASE_URL` is the Project URL
+   (`https://<project ref>.supabase.co`, under the **Connect** button or Project Settings → Data API) and
+   `EXPO_PUBLIC_SUPABASE_KEY` is the **publishable** key (`sb_publishable_…`, Project Settings → API Keys). Never the
+   secret or `service_role` key. Restart Metro with `npx expo start --clear` after changing it.
+
+The session stays on the phone, so you sign in once.
 
 ## Run it
 
