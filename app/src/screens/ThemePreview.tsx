@@ -1,6 +1,7 @@
 // The Theme preview: Today, a "Why this?" sheet and the Settings actions, drawn in each colour scheme, light and dark,
 // so a scheme can be judged on the phone itself. Choosing one keeps it (lib/prefs.ts). It is the design checkpoint of
-// phase 4 and stays in Settings afterwards. The sample articles are made up for the preview.
+// phase 4 and now opens from Settings → Look. The sample articles are made up for the preview.
+import { router } from "expo-router";
 import { ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -8,7 +9,6 @@ import { ArticleCard, type CardData } from "@/components/ArticleCard";
 import { Button } from "@/components/Button";
 import { Chips } from "@/components/Chips";
 import { Txt } from "@/components/Txt";
-import { supabase } from "@/lib/supabase";
 import { lowest } from "@/theme/contrast";
 import { type Mode, useTheme } from "@/theme/ThemeProvider";
 import { SCHEME_ORDER, SCHEMES } from "@/theme/schemes";
@@ -42,7 +42,10 @@ export function ThemePreview() {
       style={{ backgroundColor: colors.paper }}
       contentContainerStyle={[styles.page, { paddingTop: insets.top + SPACE.l, paddingBottom: insets.bottom + SPACE.xxl }]}
     >
-      <Txt variant="screenTitle" color="strong" accessibilityRole="header">Theme preview</Txt>
+      <View style={styles.header}>
+        <Txt variant="screenTitle" color="strong" accessibilityRole="header" style={{ flex: 1 }}>Theme preview</Txt>
+        {router.canGoBack() ? <Button kind="plain" title="Done" onPress={() => router.back()} /> : null}
+      </View>
       <Txt color="muted">Pick a scheme, then look at it in light and dark. Your choice is kept.</Txt>
       <Chips label="Colour scheme" value={scheme} onChange={setScheme}
         options={SCHEME_ORDER.map((s) => ({ value: s, label: SCHEMES[s].label }))} />
@@ -79,8 +82,7 @@ export function ThemePreview() {
         <Button kind="risk" title="Reset what Memex learned" onPress={() => {}} />
       </View>
 
-      <Button title={`Use ${current.label}`} onPress={() => setScheme(scheme)} />
-      <Button kind="plain" title="Sign out" onPress={() => supabase.auth.signOut()} />
+      <Button title={`Use ${current.label}`} onPress={() => router.canGoBack() && router.back()} />
     </ScrollView>
   );
 }

@@ -10,6 +10,7 @@ import { useCallback, useEffect, useState } from "react";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import { loadTheme, saveTheme, type ThemePref } from "@/lib/prefs";
+import { startSending } from "@/lib/events";
 import { SessionProvider, useSession } from "@/lib/session";
 import { type Mode, ThemeProvider, useTheme } from "@/theme/ThemeProvider";
 import type { SchemeName } from "@/theme/schemes";
@@ -51,6 +52,9 @@ function Screens() {
   const { colors, dark } = useTheme();
   const session = useSession();
   useEffect(() => {
+    if (session) startSending(); // the reading queue (lib/events.ts) sends only when signed in
+  }, [session]);
+  useEffect(() => {
     SystemUI.setBackgroundColorAsync(colors.paper); // behind the screens, seen during transitions
   }, [colors.paper]);
   if (session === undefined) return null; // still reading the saved session: the splash screen is gone, paper shows
@@ -59,7 +63,9 @@ function Screens() {
       <StatusBar style={dark ? "light" : "dark"} />
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.paper } }}>
         <Stack.Protected guard={session !== null}>
-          <Stack.Screen name="index" />
+          <Stack.Screen name="(tabs)" />
+          <Stack.Screen name="read/[id]" options={{ gestureEnabled: true }} />
+          <Stack.Screen name="theme" options={{ presentation: "modal" }} />
         </Stack.Protected>
         <Stack.Protected guard={session === null}>
           <Stack.Screen name="sign-in" />

@@ -3,8 +3,10 @@
 The iPhone app: Expo (SDK 58), React Native, TypeScript and expo-router. It shows the day's 10 articles picked by the
 pipeline, opens each in a reader, and reports only reading time and scroll depth back.
 
-**Status:** phase 4b in progress: sign-in is built and opens the Theme preview; Today, the Reader, Past days, Saved and
-Settings come next. The look is described in [`docs/DESIGN.md`](../docs/DESIGN.md).
+**Status:** phase 4b in progress. Built: sign-in, Today (with the streak, Clear and "Why this?"), the Reader (reading
+tracker), Saved (by topic or your own collections), Past days and Settings (theme, what Memex learned, Reset and
+Restore, Delete my data). Still to come: the daily notification, offline cache, and `eas update` so it runs with the
+PC off. The look is described in [`docs/DESIGN.md`](../docs/DESIGN.md).
 
 ## Sign-in
 
@@ -48,11 +50,11 @@ Add native packages with `npx expo install <package>`, never plain `npm install`
 | Path | What it holds |
 |---|---|
 | [`app.config.ts`](app.config.ts) | name, bundle id, icons, splash screen, plugins. `npx expo prebuild` turns it into `ios/` (never committed) |
-| [`src/app/`](src/app) | routes, one file per screen (expo-router); [`_layout.tsx`](src/app/_layout.tsx) loads fonts and the theme |
+| [`src/app/`](src/app) | routes, one file per screen (expo-router): [`_layout.tsx`](src/app/_layout.tsx) loads fonts, theme and session; `sign-in.tsx`; `(tabs)/` Today (`index`), `saved`, `past`, `settings`; `read/[id].tsx` the Reader; `theme.tsx` the Theme preview |
 | [`src/screens/`](src/screens) | screen bodies, kept out of `src/app/` so they can be reused |
-| [`src/components/`](src/components) | `Txt`, `ArticleCard`, `Button`, `Chips` |
+| [`src/components/`](src/components) | `Txt`, `ArticleCard`, `Button`, `Chips`, `Field`, `Sheet`, `Toast` |
 | [`src/theme/`](src/theme) | colour schemes, contrast rules and test, fonts and type scale, `ThemeProvider` |
-| [`src/lib/`](src/lib) | small helpers, such as the theme choice kept on the phone (`prefs.ts`) |
+| [`src/lib/`](src/lib) | `supabase.ts` (the client), `session.tsx`, `data.ts` (every query), `events.ts` (the reading queue, sent every 30 s and on leaving the app), `streak.ts`, `topics.ts`, `nav.ts`, `prefs.ts` (the theme choice) |
 | [`assets/`](assets) | the icon and splash images |
 
 Imports use `@/` for `src/` (set in [`tsconfig.json`](tsconfig.json)).
