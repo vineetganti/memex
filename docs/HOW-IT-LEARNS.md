@@ -47,7 +47,7 @@ stored in `engagement`, with how each was reached (`parts`: `c`, `t`, `d`, the b
 
 ## 2. The taste profile
 
-[`rank/taste.py`](../pipeline/src/memex/rank/taste.py) turns the scores into four kinds of pieces, stored in
+[`rank/taste.py`](../pipeline/src/memex/rank/taste.py) turns the scores, and what you keep in Saved, into five kinds of pieces, stored in
 `taste_points` and `taste_arms`:
 
 | Piece | What it captures | Fades with |
@@ -56,6 +56,7 @@ stored in `engagement`, with how each was reached (`parts`: `c`, `t`, `d`, the b
 | A **focus point**: the good reads of the last 3 days | what you are into right now | gone after 3 days |
 | An **avoid point**: bounces, glances, cards passed over or cleared | what you skip | 30-day half-life |
 | **Counters**, Beta(α, β), per topic, domain, source, category, length band (under 5, 5–15, over 15 minutes) and age (fresh or back-dated) | the kind of article you finish | 30-day half-life |
+| Up to 3 **saved points**: weighted k-means of the articles still in Saved | what you chose to keep | 180-day half-life, for as long as the article stays saved |
 
 A signal weighs its score times 0.5 ^ (age in days ÷ half-life). A good read adds its weight to α of each of its
 counters and to the interest points; a poor one adds to β and to the avoid point. Counters start at Beta(1, 1), so a
@@ -64,6 +65,12 @@ topic you have never met is an open question, not a dislike. The number of inter
 
 The vectors come from the local embedding model of each article's title and two-line summary
 ([`embeddings.py`](../pipeline/src/memex/embeddings.py)), so "close" means "about the same thing".
+
+**The saved points are the long memory.** Reading fades in a month; what you save is a deliberate choice, so it lasts.
+They are built each morning from every article still in Saved, whatever a reset says (a reset forgets reading, not
+what you kept), and a save from half a year ago guides half as much as today's. Unsaving an article takes it out the
+next morning. They guide fresh cards only (section 3). A save also adds +0.3 to that card's score (section 1), which
+feeds the interest points like any good read, and fades and resets with them.
 
 **Day one.** Your 94 ratings from the old pipeline seed the profile: top +1, good +0.5, skip −0.5. They fade with a
 7-day half-life counted from when the profile started, so within about two weeks the profile comes from your reading
@@ -85,8 +92,15 @@ The score of a fresh or back-dated pick:
 ```
   0.30 interest + 0.20 focus − 0.20 avoid     closeness to the profile's points, as a percentile among today's candidates
 + 0.10 topic + 0.05 category + 0.05 length + 0.05 source     a random draw from each counter
-+ 0.05 quality  (+ 0.05 freshness, fresh slots only)
++ 0.05 quality  (+ 0.05 freshness + 0.15 saved, fresh slots only)
 ```
+
+**Saved** is the closeness to the saved points, as a percentile: a fresh article like something you kept gets a head
+start. It is not added to back-dated picks (they compete on fit to your reading). Measured on a synthetic pool of 24
+topics (more topics than slots, as in the real pool), 2026-12-08: with saves as the only signal, the saved topic gets
+a fresh card on 77% of days (22% without the saved part); next to active reading on another topic, on 25% of days
+(5% without), while the cards for the topic being read barely change (1.58 → 1.57 a day). 0.10 gave 60% and 13%;
+0.20 gave 87% and 30% but began to take cards from what you read.
 
 A **draw** is a random sample from a counter, so a little-known topic sometimes wins and gets tested. The draws are
 seeded by the reader and the date, so a run repeated on the same day picks the same cards.
@@ -104,7 +118,8 @@ is not helping.
 
 **"Why this?"** Each card keeps its reason (`feed_items.why`). The reason is one of these, in order:
 
-1. A liked read it is close to (similarity 0.70 or more): "Close to "…", which you finished".
+1. A liked read it is close to (similarity 0.70 or more): "Close to "…", which you finished". For a fresh card, a saved
+   article counts too: "Close to "…", which you saved".
 2. A counter that trusts its kind: "You finish long reads", "You tend to finish what you open on databases", "You
    often finish pieces from …".
 3. Its quality.
@@ -115,7 +130,8 @@ The explore card says "Something different: …". The reason also keeps the scor
 leans toward databases, space"), and yesterday's counts: shown, opened, finished, cleared.
 
 Saves live in their own table, `saves`, so a save from the card counts without an opening. Unsaving removes the row,
-and the bonus with it the next morning. The collections you file saves in only sort the Saved list; they teach nothing.
+and the bonus and the saved point with it the next morning. The collections you file saves in only sort the Saved
+list; the saved points group saves by what they are about, not by collection.
 
 ## The reading streak
 
@@ -176,7 +192,8 @@ follows you drifts down when you coast, which is a way to game it.
 
   It saves the profile to `taste_snapshots`, empties `engagement`, `taste_points` and `taste_arms`, and sets
   `readers.taste_reset_at` to now. From then on the morning steps ignore everything recorded before that time.
-  Today's cards stay; tomorrow's come from the reset profile.
+  Today's cards stay; tomorrow's come from the reset profile. The saved points come back the next morning: what is
+  still in Saved keeps guiding fresh cards (unsave to stop that, or Delete my data to remove everything).
 - **Restore previous profile** calls `restore_taste(snapshot_id)` with a snapshot from the last 7 days. It puts the
   profile back and moves `taste_reset_at` back. Nothing recorded is ever deleted, so the reading done in between
   counts again the next morning.
@@ -203,10 +220,11 @@ reading. Phase 5 tunes them on two weeks of real use.
 | How long the old ratings last | `SEED_HALF_LIFE_DAYS` | `rank/taste.py` | 7 | 3–14 |
 | "Right now" | `FOCUS_DAYS` | `rank/taste.py` | 3 | 1–7 |
 | Interest points | `MAX_INTEREST` | `rank/taste.py` | 5 | 3–8 |
+| Saved points, and how long a save guides | `MAX_SAVED`, `SAVED_HALF_LIFE_DAYS` | `rank/taste.py` | 3, 180 | 1–5, 60–365 |
 | The slot split | `SLOTS` | `rank/feed.py` | 6 / 3 / 1 | 10 in all; keep explore at 1 |
 | Fresh and back-dated ages | `FRESH_DAYS`, `BACKDATED_DAYS` | `rank/feed.py` | 7, 14 | 3–14, 14–60 |
 | Quality floors | `FRESH_MIN_QUALITY`, `RAISED_MIN_QUALITY`, `RAISE_WHEN`, `BACKDATED_MIN_QUALITY`, `EXPLORE_MIN_QUALITY` | `rank/feed.py` | 3, 4, 30, 4, 4 | 3–5 |
-| Score weights | `WEIGHTS` | `rank/feed.py` | the formula above | each 0–0.5; avoid stays negative |
+| Score weights | `WEIGHTS` | `rank/feed.py` | the formula above | each 0–0.5; avoid stays negative; saved 0.10–0.20 (measured above) |
 | Variety | `SAMENESS`, `MAX_PER_SOURCE`, `MAX_PER_TOPIC` | `rank/feed.py` | 0.15, 2, 3 | 0–0.4, 1–3, 2–5 |
 | Back-dated fit | `BACKDATED_FIT_MARGIN` | `rank/feed.py` | 0.05 | 0–0.15 |
 | "Close to …" | `CLOSE_ENOUGH` | `rank/feed.py` | 0.70 | 0.65–0.85 (on this model, unrelated articles are about 0.53 alike) |
@@ -216,11 +234,13 @@ reading. Phase 5 tunes them on two weeks of real use.
 - **The score table, the profile and the picking** are tested without a database
   ([`tests/test_learning.py`](../pipeline/tests/test_learning.py), [`tests/test_feed.py`](../pipeline/tests/test_feed.py)).
   The tests cover exactly 6 / 3 / 1, the back-dated age and quality, the caps, no padding, and the explore topic.
+  They check that saved articles lift fresh cards like them (never back-dated ones) and are named in "Why this?".
   They also check that finishing database pieces and bouncing off markets one day gives more database cards and fewer
   markets cards the next. Over 14 simulated days, a reader who finishes two topics finishes 56% of the personal cards
   with learning, against about 33% without it.
 - **The whole morning step on Postgres** ([`tests/test_rank_job.py`](../pipeline/tests/test_rank_job.py)): two
-  mornings with reading in between, a second run on the same day, Clear, Reset, and the seed.
+  mornings with reading in between, a second run on the same day, Clear, Reset, the seed, and saves that guide the
+  next fresh cards and outlast a reset.
 - **The reader tables' security** ([`tests/test_reader_tables.py`](../pipeline/tests/test_reader_tables.py)): each
   signed-in user reaches only their own rows, and only the columns the app may change. Reset and Restore, saves and
   collections, Delete my data, and the readings the database refuses are tested there too.

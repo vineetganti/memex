@@ -13,6 +13,7 @@ applied in name order, each once.
 | [`20261208170000_app.sql`](migrations/20261208170000_app.sql) | what the app reads beyond its own rows: the articles on the reader's cards (some columns only), source names and when runs finished; `saves`, with an optional collection per save; `delete_my_data()`; and the pool tables' leftover privileges revoked |
 | [`20261208180000_streak.sql`](migrations/20261208180000_streak.sql) | the reading streak: `check_read`, a trigger that refuses impossible readings from the app, with server-time stamps on `reads`; and `reading_days`, written by the job, read by the app |
 | [`20261208190000_streak_attention.sql`](migrations/20261208190000_streak_attention.sql) | the streak weighs attention: `reading_days` keeps the cards with a fair look, the day's weighted attention and the reader's pace |
+| [`20261208200000_saved_memory.sql`](migrations/20261208200000_saved_memory.sql) | `taste_points` takes the kind `saved`: up to 3 points from the articles still in Saved, which give fresh cards like them a head start |
 
 ## Applying them
 

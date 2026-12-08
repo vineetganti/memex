@@ -11,7 +11,9 @@
 Score of a personal pick (WEIGHTS):
   0.30 interest + 0.20 focus - 0.20 avoid          closeness to the profile's points, as a percentile among candidates
   + 0.10 topic + 0.05 category + 0.05 length + 0.05 source    a random draw from each counter (taste.Profile.draw)
-  + 0.05 quality (+ 0.05 freshness, fresh slots only)
+  + 0.05 quality (+ 0.05 freshness + 0.15 saved, fresh slots only)
+The saved part is closeness to the profile's saved points (the articles the reader keeps in Saved, taste.py): what
+they chose to keep gives fresh articles like it a head start, and "Why this?" can name the saved article.
 Each pick is then marked down by SAMENESS times its closeness to the cards already chosen, and no more than
 MAX_PER_SOURCE cards come from one source or MAX_PER_TOPIC carry one topic. The feed is never padded: when the pool is
 thin it has fewer cards. Each card keeps why it was picked, for "Why this?" in the app.
@@ -37,7 +39,7 @@ SAMENESS = 0.15
 BACKDATED_FIT_MARGIN = 0.05
 EXPLORE_FIRST_POSITION = 4
 WEIGHTS = {"interest": 0.30, "focus": 0.20, "avoid": -0.20, "topic": 0.10, "category": 0.05, "length": 0.05,
-           "source": 0.05, "quality": 0.05, "freshness": 0.05}
+           "source": 0.05, "quality": 0.05, "freshness": 0.05, "saved": 0.15}
 PERSONAL = ("interest", "focus", "avoid", "topic", "category", "length", "source")
 CLOSE_ENOUGH = 0.70  # cosine to a liked read for "Close to ...": above 99% of pairs on different topics in the pool
 # (2026-12-08: different topics 0.53 median, 0.68 at the 99th percentile; same topic 0.58 median)
@@ -57,10 +59,11 @@ class Card:
 
 @dataclass
 class Liked:
-    """A good read, to name in "Close to ...": its title, vector and score."""
+    """A good read or a saved article, to name in "Close to ...": its title, vector and score."""
     title: str
     vec: np.ndarray
     e: float
+    saved: bool = False
 
 
 @dataclass
@@ -102,15 +105,16 @@ def _label(topic: str) -> str:
 
 
 def pick(pool: Pool, profile: Profile, *, now: datetime, rng: np.random.Generator, liked: list[Liked] = (),
-         source_names: dict[str, str] | None = None) -> list[Card]:
+         saved: list[Liked] = (), source_names: dict[str, str] | None = None) -> list[Card]:
     rows, vecs, n = pool.rows, pool.vecs, len(pool.rows)
     if n == 0:
         return []
     ages = (now.timestamp() - pool.stamps) / 86400  # nan: no date at all
     quality = np.array([r.get("quality") or 0 for r in rows])
     near = profile.closeness(vecs)
-    present = {"interest": bool(profile.interest), "focus": profile.focus is not None, "avoid": profile.avoid is not None}
-    parts = {k: percentile(near[k]) if present[k] else np.zeros(n) for k in ("interest", "focus", "avoid")}
+    present = {"interest": bool(profile.interest), "focus": profile.focus is not None, "avoid": profile.avoid is not None,
+               "saved": bool(profile.saved)}
+    parts = {k: percentile(near[k]) if present[k] else np.zeros(n) for k in present}
     feats = [features(r) for r in rows]
     for kind in ("topic", "category", "length", "source"):
         parts[kind] = np.array([profile.draw(kind, f.get(kind, ()), rng) for f in feats])
@@ -118,7 +122,7 @@ def pick(pool: Pool, profile: Profile, *, now: datetime, rng: np.random.Generato
     parts["freshness"] = np.clip(1 - np.nan_to_num(ages, nan=FRESH_DAYS) / FRESH_DAYS, 0, 1)
     personal = sum(WEIGHTS[k] * parts[k] for k in PERSONAL)
     backdated_score = personal + WEIGHTS["quality"] * parts["quality"]
-    fresh_score = backdated_score + WEIGHTS["freshness"] * parts["freshness"]
+    fresh_score = backdated_score + WEIGHTS["freshness"] * parts["freshness"] + WEIGHTS["saved"] * parts["saved"]
 
     fresh = np.flatnonzero(~(ages > FRESH_DAYS))  # a row with no date counts as fresh
     floor = RAISED_MIN_QUALITY if (quality[fresh] >= RAISED_MIN_QUALITY).sum() >= RAISE_WHEN else FRESH_MIN_QUALITY
@@ -163,7 +167,7 @@ def pick(pool: Pool, profile: Profile, *, now: datetime, rng: np.random.Generato
 
     explore, explore_topic = _explore(rows, quality, profile, allowed, rng)
     cards = [Card(int(rows[i]["id"]), slot, float(fresh_score[i] if slot == "fresh" else backdated_score[i]),
-                  _why(i, rows, vecs, parts, profile, liked, source_names or {})) for i, slot in chosen]
+                  _why(i, slot, rows, vecs, parts, profile, liked, saved, source_names or {})) for i, slot in chosen]
     cards.sort(key=lambda c: -c.score)
     if explore is not None:
         add(explore, "explore")
@@ -192,18 +196,21 @@ def _explore(rows, quality, profile: Profile, allowed, rng) -> tuple[int | None,
     return best, best_topic
 
 
-def _why(i, rows, vecs, parts, profile: Profile, liked: list[Liked], source_names: dict[str, str]) -> dict:
-    """The reason shown under "Why this?": a liked read it is close to, else a counter that trusts its kind, else its
-    quality. The parts are kept too, to see later what drove the pick."""
+def _why(i, slot, rows, vecs, parts, profile: Profile, liked: list[Liked], saved: list[Liked],
+         source_names: dict[str, str]) -> dict:
+    """The reason shown under "Why this?": a liked read (or, for a fresh card, a saved article) it is close to, else a
+    counter that trusts its kind, else its quality. The parts are kept too, to see later what drove the pick."""
     row = rows[i]
     kept = {k: round(float(parts[k][i]), 3) for k in WEIGHTS}
-    if liked and max(kept["interest"], kept["focus"]) >= 0.5:
-        sims = np.array([float(vecs[i] @ like.vec) for like in liked])
+    near = list(liked) if max(kept["interest"], kept["focus"]) >= 0.5 else []
+    near += list(saved) if slot == "fresh" and kept["saved"] >= 0.5 else []
+    if near:
+        sims = np.array([float(vecs[i] @ like.vec) for like in near])
         j = int(np.argmax(sims))
         if sims[j] >= CLOSE_ENOUGH:
-            done = "finished" if liked[j].e >= 1.0 else "read"
-            return {"text": f"Close to “{liked[j].title}”, which you {done}", "parts": kept,
-                    "near": {"title": liked[j].title, "similarity": round(float(sims[j]), 3)}}
+            done = "saved" if near[j].saved else "finished" if near[j].e >= 1.0 else "read"
+            return {"text": f"Close to “{near[j].title}”, which you {done}", "parts": kept,
+                    "near": {"title": near[j].title, "similarity": round(float(sims[j]), 3), "saved": near[j].saved}}
     f = features(row)
     reasons = []
     for kind in ("length", "topic", "source"):

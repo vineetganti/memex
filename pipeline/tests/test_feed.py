@@ -116,8 +116,46 @@ def test_why_names_a_close_liked_read_or_a_trusted_counter():
     assert db and db[0].why["text"] == "Close to “Inside the Postgres planner”, which you finished"
     long_reads = taste.build([taste.Signal(0, 1.0, NOW, None, {"length": (">15 min",)}) for _ in range(4)], NOW)
     pool.rows[0]["word_count"] = 5000
-    why = feed._why(0, pool.rows, pool.vecs, {k: np.zeros(len(pool.rows)) for k in feed.WEIGHTS}, long_reads, [], {})
+    why = feed._why(0, "fresh", pool.rows, pool.vecs, {k: np.zeros(len(pool.rows)) for k in feed.WEIGHTS}, long_reads,
+                    [], [], {})
     assert why["text"] == "You finish long reads"
+
+
+def test_saved_articles_give_fresh_picks_a_head_start_and_are_named():
+    pool = make_pool()
+    space = centre("space-astronomy")
+    saved_profile = taste.Profile(saved=taste.saved_points([(space, NOW - timedelta(days=2))], NOW))
+    saved = [Liked("A tour of the Webb telescope", space, 1.0, saved=True)]
+
+    def best_space(cards):  # the highest fresh card on space, 11 when there is none
+        return min([c.position for c, r in zip(cards, rows_of(pool, cards), strict=True)
+                    if c.slot == "fresh" and r["topics"] == ["space-astronomy"]], default=11)
+
+    plain = [pick(pool, taste.Profile(), now=NOW, rng=np.random.default_rng(k)) for k in range(20)]
+    kept = [pick(pool, saved_profile, now=NOW, rng=np.random.default_rng(k), saved=saved) for k in range(20)]
+    assert np.mean([best_space(c) for c in kept]) < np.mean([best_space(c) for c in plain]) - 2
+    for cards in kept:
+        named = {c.slot for c in cards if c.why["text"] == "Close to “A tour of the Webb telescope”, which you saved"}
+        assert named <= {"fresh"}  # the saved part counts for fresh slots only
+        for c in cards:
+            if c.slot == "backdated":
+                assert c.score == pytest.approx(sum(feed.WEIGHTS[k] * c.why["parts"][k] for k in feed.WEIGHTS
+                                                    if k not in ("freshness", "saved")), abs=1e-3)
+    assert sum(any("which you saved" in c.why["text"] for c in cards) for cards in kept) >= 15
+
+
+def test_saved_points_lean_to_newer_saves_and_round_trip():
+    old, new = centre("databases"), centre("energy")
+    points = taste.saved_points([(old, NOW - timedelta(days=360)), (new, NOW)], NOW, most=1)
+    assert len(points) == 1 and float(points[0].vec @ new) > float(points[0].vec @ old)
+    assert taste.saved_points([], NOW) == []
+    profile = taste.Profile(saved=taste.saved_points([(old, NOW), (new, NOW)], NOW))
+    rows, arms = profile.rows()
+    assert sum(kind == "saved" for kind, *_ in rows) == len(profile.saved) >= 1
+    again = taste.from_rows(rows, arms)
+    assert len(again.saved) == len(profile.saved) and again.interest == [] and again.focus is None
+    near = again.closeness(np.array([old, new]))
+    assert near["saved"].min() > 0.5 and near["interest"].tolist() == [0, 0]
 
 
 def test_percentiles_share_ties_and_treat_all_equal_as_the_middle():

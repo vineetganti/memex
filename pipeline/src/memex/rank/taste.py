@@ -9,11 +9,16 @@ nothing but moving that time, and no signal is ever counted twice. The pieces:
 | a focus point: the good reads of the last FOCUS_DAYS days | what they are into right now | gone after FOCUS_DAYS |
 | an avoid point: the bounces, glances, cards passed over and cleared | what they skip | HALF_LIFE_DAYS |
 | Beta(alpha, beta) counters per topic, domain, source, category, length band and age (fresh or back-dated) | the kind of article they finish | HALF_LIFE_DAYS |
+| up to MAX_SAVED saved points: weighted k-means of the articles they keep saved | what they chose to keep | SAVED_HALF_LIFE_DAYS, while still saved |
 
 A signal weighs e times 0.5 ** (age in days / half-life). A good read (e > 0) adds its weight to its counters' alpha
 and to the interest points; a poor one (e < 0) adds |weight| to beta and to the avoid point. Counters start at
 Beta(1, 1). The old pipeline's ratings seed the first profile (top +1, good +0.5, skip -0.5) with a SEED_HALF_LIFE_DAYS
 half-life counted from the profile's start, so within about two weeks the profile comes from reading alone.
+
+The saved points are the reader's long memory: built from every article still in Saved, whatever taste_reset_at says
+(a reset forgets reading, not what they chose to keep; unsaving an article takes it out the next morning), and used by
+feed.py to give fresh candidates close to them a head start.
 
 Pure: the daily job loads the signals and stores the rows; feed.py scores candidates with closeness() and draw()."""
 from collections import defaultdict
@@ -26,6 +31,8 @@ HALF_LIFE_DAYS = 30.0
 SEED_HALF_LIFE_DAYS = 7.0
 FOCUS_DAYS = 3.0
 MAX_INTEREST = 5
+SAVED_HALF_LIFE_DAYS = 180.0  # a save made half a year ago guides half as much as today's
+MAX_SAVED = 3
 SEED_E = {5: 1.0, 3: 0.5, 1: -0.5}  # legacy rating (5 top, 3 good, 1 skip) -> e
 ARM_KINDS = ("topic", "domain", "source", "category", "length", "age")
 LENGTH_BANDS = ((5, "<5 min"), (15, "5-15 min"))  # minutes below; longer: LONG_BAND
@@ -60,16 +67,20 @@ class Profile:
     focus: Point | None = None
     avoid: Point | None = None
     arms: dict[tuple[str, str], tuple[float, float]] = field(default_factory=dict)  # (kind, key) -> (alpha, beta)
+    saved: list[Point] = field(default_factory=list)
 
     def closeness(self, vecs: np.ndarray) -> dict[str, np.ndarray]:
-        """Cosine similarity of each vector (rows, unit length) to the interest points (the closest one), the focus point
-        and the avoid point; 0 where the profile has no such point."""
+        """Cosine similarity of each vector (rows, unit length) to the interest points and the saved points (the closest
+        one of each), the focus point and the avoid point; 0 where the profile has no such point."""
         n = len(vecs)
-        interest = (np.max(vecs @ np.array([p.vec for p in self.interest]).T, axis=1) if self.interest and n
+
+        def nearest(points: list[Point]) -> np.ndarray:
+            return (np.max(vecs @ np.array([p.vec for p in points]).T, axis=1) if points and n
                     else np.zeros(n, dtype=np.float32))
+
         focus = vecs @ self.focus.vec if self.focus and n else np.zeros(n, dtype=np.float32)
         avoid = vecs @ self.avoid.vec if self.avoid and n else np.zeros(n, dtype=np.float32)
-        return {"interest": interest, "focus": focus, "avoid": avoid}
+        return {"interest": nearest(self.interest), "focus": focus, "avoid": avoid, "saved": nearest(self.saved)}
 
     def arm(self, kind: str, key: str) -> tuple[float, float]:
         return self.arms.get((kind, key), (1.0, 1.0))
@@ -90,6 +101,7 @@ class Profile:
         """For taste_points (kind, k, vec, weight) and taste_arms (kind, key, alpha, beta)."""
         points = [("interest", k, p.vec, p.weight) for k, p in enumerate(self.interest)]
         points += [(kind, 0, p.vec, p.weight) for kind, p in (("focus", self.focus), ("avoid", self.avoid)) if p]
+        points += [("saved", k, p.vec, p.weight) for k, p in enumerate(self.saved)]
         return points, [(kind, key, a, b) for (kind, key), (a, b) in sorted(self.arms.items())]
 
 
@@ -156,6 +168,16 @@ def interest_points(vecs: np.ndarray, weights: np.ndarray, most: int = MAX_INTER
     return sorted(points, key=lambda p: -p.weight)
 
 
+def saved_points(saved: list[tuple[np.ndarray, datetime]], now: datetime, most: int = MAX_SAVED) -> list[Point]:
+    """The saved points from the articles still saved: (vector, saved_at). Each weighs 0.5 ** (age / SAVED_HALF_LIFE_DAYS),
+    so newer saves lead; grouped like the interest points."""
+    if not saved:
+        return []
+    vecs = np.array([v for v, _ in saved], dtype=np.float32)
+    weights = np.array([0.5 ** (max(0.0, (now - at).total_seconds() / 86400) / SAVED_HALF_LIFE_DAYS) for _, at in saved])
+    return interest_points(vecs, weights, most)
+
+
 def build(signals: list[Signal], now: datetime) -> Profile:
     """The profile from every signal since the last reset (the caller filters them), as of `now`."""
     arms: dict[tuple[str, str], list[float]] = defaultdict(lambda: [1.0, 1.0])
@@ -192,6 +214,7 @@ def from_rows(points: list[tuple[str, int, np.ndarray, float]], arms: list[tuple
     by_kind: dict[str, list[tuple[int, Point]]] = defaultdict(list)
     for kind, k, vec, weight in points:
         by_kind[kind].append((k, Point(np.asarray(vec, dtype=np.float32), float(weight))))
-    first = {kind: min(ps, key=lambda kp: kp[0])[1] for kind, ps in by_kind.items() if kind != "interest"}
-    return Profile(interest=[p for _, p in sorted(by_kind["interest"], key=lambda kp: kp[0])], focus=first.get("focus"),
-                   avoid=first.get("avoid"), arms={(kind, key): (a, b) for kind, key, a, b in arms})
+    first = {kind: min(ps, key=lambda kp: kp[0])[1] for kind, ps in by_kind.items() if kind in ("focus", "avoid")}
+    ordered = {kind: [p for _, p in sorted(by_kind[kind], key=lambda kp: kp[0])] for kind in ("interest", "saved")}
+    return Profile(interest=ordered["interest"], focus=first.get("focus"), avoid=first.get("avoid"),
+                   arms={(kind, key): (a, b) for kind, key, a, b in arms}, saved=ordered["saved"])

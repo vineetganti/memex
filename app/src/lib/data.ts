@@ -233,18 +233,21 @@ export function cleanCollection(name: string): string | null {
   return trimmed.length >= 1 && trimmed.length <= 40 ? trimmed : null;
 }
 
-export type Learned = { topics: string[]; sources: string[]; length: string | null; snapshot: { id: number; takenAt: string } | null };
+export type Learned = { topics: string[]; sources: string[]; length: string | null; saved: number; snapshot: { id: number; takenAt: string } | null };
 
 const LENGTHS: Record<string, string> = { "<5 min": "short reads", "5-15 min": "reads of 5 to 15 minutes", ">15 min": "long reads" }; // taste.length_band
 
-/** What Memex has learned, in words, for Settings: the counters with the best means, with enough behind them. */
+/** What Memex has learned, in words, for Settings: the counters with the best means, with enough behind them, and how
+ * many saved articles guide new picks. */
 export async function loadLearned(): Promise<Learned> {
-  const [arms, snaps, names] = await Promise.all([
+  const [arms, snaps, names, kept] = await Promise.all([
     supabase.from("taste_arms").select("kind, key, alpha, beta"),
     supabase.from("taste_snapshots").select("id, taken_at").gte("taken_at", new Date(Date.now() - 7 * 864e5).toISOString())
       .order("taken_at", { ascending: false }).limit(1),
     sources(),
+    supabase.from("saves").select("article_id", { count: "exact", head: true }),
   ]);
+  if (kept.error) throw new Error(kept.error.message);
   const rows = must(arms) as { kind: string; key: string; alpha: number; beta: number }[];
   const best = (kind: string, n: number) => rows.filter((r) => r.kind === kind && r.alpha + r.beta >= 3)
     .map((r) => ({ key: r.key, mean: r.alpha / (r.alpha + r.beta) })).filter((r) => r.mean > 0.55)
@@ -254,6 +257,7 @@ export async function loadLearned(): Promise<Learned> {
     topics: best("topic", 3).map(topicLabel),
     sources: best("source", 3).map((k) => names.get(k) ?? k),
     length: LENGTHS[best("length", 1)[0] ?? ""] ?? null,
+    saved: kept.count ?? 0,
     snapshot: snap ? { id: snap.id, takenAt: snap.taken_at } : null,
   };
 }

@@ -2,8 +2,8 @@
 pick today's.
 
 1. Engagement: every card ever shown, scored from the reads, saves and clears since taste_reset_at (engagement.py).
-2. Taste: the profile built again from those scores, plus the old pipeline's ratings while use_seed is on (taste.py).
-   Both are stored, replacing yesterday's.
+2. Taste: the profile built again from those scores, plus the old pipeline's ratings while use_seed is on, and the
+   saved points from every article still saved (taste.py). Both are stored, replacing yesterday's.
 3. The reading streak's final days (streak.py), worked out again for the last week, whatever taste_reset_at says:
    the streak is about reading, not about the profile.
 4. Today's cards (feed.py), unless the reader already has cards for today (a second run on the same day changes
@@ -31,10 +31,11 @@ def _rng(reader_id: str, day) -> np.random.Generator:
     return np.random.default_rng([uuid.UUID(reader_id).int % 2**32, day.toordinal()])
 
 
-def learn(tables: ReaderTables, reader: Reader, now: datetime, seed: list | None = None) -> tuple[taste.Profile, dict, list[dict],
-                                                                                                 dict[int, Engagement]]:
-    """Engagement and the profile for one reader, saved. Returns the profile, the shown cards by article id, the
-    signals' source rows (for "Close to ...") and the scores."""
+def learn(tables: ReaderTables, reader: Reader, now: datetime, seed: list | None = None,
+          kept: list[dict] | None = None) -> tuple[taste.Profile, dict, list[dict], dict[int, Engagement]]:
+    """Engagement and the profile for one reader, saved. kept: the articles still saved (ReaderTables.saved_articles),
+    read here when not given. Returns the profile, the shown cards by article id, the signals' source rows (for "Close
+    to ...") and the scores."""
     shown = tables.shown(reader.id)
     by_id = {r["id"]: r for r in shown}
     scored = engagement([Shown(r["id"], r["feed_date"], r["position"], r["word_count"]) for r in shown],
@@ -45,6 +46,8 @@ def learn(tables: ReaderTables, reader: Reader, now: datetime, seed: list | None
     if reader.use_seed:
         signals += taste.seed_signals(seed if seed is not None else tables.seed(), reader.taste_reset_at or reader.created_at)
     profile = taste.build(signals, now)
+    kept = tables.saved_articles(reader.id) if kept is None else kept
+    profile.saved = taste.saved_points([(r["vec"], r["saved_at"]) for r in kept], now)
     tables.save_learning(reader, scored, profile)
     return profile, by_id, shown, scored
 
@@ -66,7 +69,8 @@ def learn_and_pick(store: PgStore, now: datetime, log: Callable[[str], None] = p
     seed = tables.seed() if any(r.use_seed for r in readers) else []
     for reader in readers:
         today = now.astimezone(ZoneInfo(reader.tz)).date()
-        profile, by_id, shown, scored = learn(tables, reader, now, seed)
+        kept = tables.saved_articles(reader.id)
+        profile, by_id, shown, scored = learn(tables, reader, now, seed, kept)
         out["learned_from"].append(len(scored))
         days = streak.days([Shown(r["id"], r["feed_date"], r["position"], r["word_count"]) for r in shown],
                            tables.openings(reader.id), reader.tz, now, since=today - timedelta(days=streak.RECHECK_DAYS))
@@ -78,7 +82,8 @@ def learn_and_pick(store: PgStore, now: datetime, log: Callable[[str], None] = p
         pool = tables.pool(reader.id)
         good = sorted((g.at, a) for a, g in scored.items() if g.e >= LIKED_E and by_id[a]["vec"] is not None)
         liked = [feed.Liked(by_id[a]["title"], by_id[a]["vec"], scored[a].e) for _, a in reversed(good)]
-        cards = feed.pick(pool, profile, now=now, rng=_rng(reader.id, today), liked=liked, source_names=names)
+        saved = [feed.Liked(r["title"], r["vec"], 1.0, saved=True) for r in reversed(kept)]  # newest first
+        cards = feed.pick(pool, profile, now=now, rng=_rng(reader.id, today), liked=liked, saved=saved, source_names=names)
         recent = {t for a, g in scored.items() if g.e > 0 and now - g.at <= timedelta(days=taste.FOCUS_DAYS)
                   for t in by_id[a].get("topics") or ()}
         rows_by_id = {r["id"]: r for r in pool.rows}

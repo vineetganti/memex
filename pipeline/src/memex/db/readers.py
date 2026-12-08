@@ -75,6 +75,16 @@ class ReaderTables:
             "select article_id, saved_at from saves where reader_id = %s and (%s::timestamptz is null or saved_at >= %s)",
             (reader_id, since, since)).fetchall()]
 
+    def saved_articles(self, reader_id: str) -> list[dict]:
+        """Every article still saved, oldest save first, with its title, vector (key 'vec') and saved_at, whatever
+        taste_reset_at says: the saved points remember what the reader chose to keep."""
+        rows = _rows(self._exec("select a.id, a.title, s.saved_at, a.embedding::real[] as vec from saves s"
+                                " join articles a on a.id = s.article_id where s.reader_id = %s and a.embedding is not null"
+                                " order by s.saved_at, a.id", (reader_id,)))
+        for r in rows:
+            r["vec"] = _vec(r["vec"])
+        return rows
+
     def clears(self, reader_id: str, since: datetime | None) -> list[Clear]:
         return [Clear(*r) for r in self._exec(
             "select feed_date, cleared_at from clears where reader_id = %s and not undone"

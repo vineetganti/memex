@@ -33,7 +33,8 @@ function learnedText(l: Learned): string {
     l.length ? `You tend to finish ${l.length}.` : null,
     l.sources.length ? `Sources you trust: ${l.sources.join(", ")}.` : null,
   ].filter(Boolean);
-  return parts.length ? parts.join(" ") : "Nothing yet. Memex learns each morning from the day before's reading.";
+  const kept = l.saved ? ` New picks also lean toward the ${l.saved === 1 ? "article" : `${l.saved} articles`} you keep in Saved.` : "";
+  return (parts.length ? parts.join(" ") : "Nothing yet. Memex learns each morning from the day before's reading.") + kept;
 }
 
 export default function SettingsScreen() {
@@ -91,7 +92,7 @@ export default function SettingsScreen() {
   }
 
   function askReset() {
-    Alert.alert("Reset what Memex learned?", "Memex forgets the reading it learned from so far. Choose where to start again.", [
+    Alert.alert("Reset what Memex learned?", "Memex forgets the reading it learned from so far. What you keep in Saved still guides new picks: unsave an article to stop that. Choose where to start again.", [
       { text: "Start from scratch", style: "destructive", onPress: () => reset("scratch") },
       { text: "Back to my starting profile", onPress: () => reset("seed") },
       { text: "Cancel", style: "cancel" },

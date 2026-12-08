@@ -120,6 +120,25 @@ def test_after_a_reset_the_reading_before_it_is_ignored(pg, pg_conn):
     assert len(cards(pg_conn, DAY2)) == 10  # today's cards from the empty profile
 
 
+def test_saved_articles_guide_fresh_picks_and_outlast_a_reset(pg, pg_conn):
+    learn_and_pick(pg, DAY1, log=lambda m: None)
+    day1 = cards(pg_conn, DAY1)
+    topic = Counter(c[3] for c in day1 if c[2] != "explore").most_common()[-1][0]  # the day's least-shown topic
+    kept = [c for c in day1 if c[3] == topic]
+    for i, c in enumerate(kept):
+        pg_conn.execute("insert into saves (reader_id, article_id, saved_at) values (%s, %s, %s)",
+                        (READER, c[1], DAY1 + timedelta(hours=1, minutes=i)))
+    pg_conn.execute("update readers set taste_reset_at = %s, use_seed = false", (DAY1 + timedelta(hours=2),))
+    learn_and_pick(pg, DAY2, log=lambda m: None)
+    assert pg_conn.execute("select count(*) from engagement").fetchone()[0] == 0  # the reset forgot the reading
+    kinds = dict(pg_conn.execute("select kind, count(*) from taste_points group by kind").fetchall())
+    assert kinds == {"saved": 1}  # but not what was kept
+    day2 = cards(pg_conn, DAY2)
+    fresh = [c for c in day2 if c[2] == "fresh"]
+    assert fresh[0][3] == topic  # the best fresh card is like what was saved
+    assert any(c[4].startswith(f"Close to “{topic} ") and c[4].endswith("which you saved") for c in fresh)
+
+
 def test_the_old_ratings_seed_the_first_profile(pg, pg_conn):
     keys = ["databases0", "databases1", "energy0"]
     for key, rating in zip(keys, (5, 5, 1), strict=True):
