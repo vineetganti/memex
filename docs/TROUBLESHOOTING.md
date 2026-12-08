@@ -38,6 +38,7 @@ Memex was built.
 | `npm test` fails in `readerView.test.ts`: the vendored copy differs | `@mozilla/readability` was updated but not copied in | `npm run vendor-readability`, then `npm test` |
 | `npm test` fails in `contrast.test.ts` | a colour in `schemes.ts` is too faint for its role | pick a stronger shade ([`DESIGN.md`](DESIGN.md#contrast-rules)) |
 | The reminder never comes | notifications are off for the app, or the reminder is off | iPhone Settings → Notifications → Memex; then choose a time again in Memex's Settings |
+| Cards say "4 min" whatever their length **(seen)** | the article has no word count: graded before the column existed, graded on an abstract (arXiv, Hugging Face papers), or its page could not be read; the app and the ranker then assume 4 minutes | from `pipeline/`: `python -I scripts/backfill_word_counts.py` (no Claude calls; `--dry-run` first). Papers and unreadable pages keep the default |
 | A day did not count for the streak | not every card got a fair look (15 s and about a tenth), or the day's attention stayed under 60% | the rule is in Settings → The streak and in [`HOW-IT-LEARNS.md`](HOW-IT-LEARNS.md#the-reading-streak) |
 | Reading seems not to count | the queue sends every 30 s and when the app goes to the background; offline it waits | open the app online once; rows wait on the phone until sent |
 
