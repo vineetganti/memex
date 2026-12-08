@@ -167,3 +167,14 @@ def test_a_daily_run_works_on_postgres(pg_conn, pg_url):
         assert {r["url"].rsplit("/", 1)[-1]: r["state"] for r in pg.articles()} == {"p1": "admitted", "thin": "rejected"}
     finally:
         pg.close()
+
+
+def test_a_database_url_pasted_with_its_name_is_refused_without_repeating_it():
+    from memex.config import database_url_problem
+    from memex.db.pg_store import connect
+
+    assert database_url_problem("") is None and database_url_problem("postgresql://u:p@h:5432/db") is None
+    assert "name" in database_url_problem("DATABASE_URL=postgresql://u:secret@h/db")
+    with pytest.raises(ValueError) as err:
+        connect("DATABASE_URL=postgresql://u:secret@h/db")
+    assert "secret" not in str(err.value)

@@ -103,3 +103,8 @@ def test_an_api_error_reports_claudes_reason_and_a_refusal_every_call_shares_sto
     with pytest.raises(LLMError) as err:  # a server error may pass: the next call is tried
         run(FakeRunner(json.dumps({"is_error": True, "api_error_status": 529, "result": "overloaded"}), returncode=1))
     assert not isinstance(err.value, ClaudeUnavailable) and "overloaded" in str(err.value)
+
+
+def test_a_token_pasted_with_a_line_break_is_joined_back_into_one_line():
+    env = child_env({"CLAUDE_CODE_OAUTH_TOKEN": " sk-ant-oat01-abc\ndef \n", "PATH": "p"})
+    assert env["CLAUDE_CODE_OAUTH_TOKEN"] == "sk-ant-oat01-abcdef"

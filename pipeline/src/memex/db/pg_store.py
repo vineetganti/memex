@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 import numpy as np
 import psycopg
 
+from memex.config import database_url_problem
 from memex.db.store import SOURCE_FIELDS
 from memex.schemas import Grade
 
@@ -24,6 +25,8 @@ VECTORS = ("title_vec", "embedding")
 
 def connect(url: str) -> psycopg.Connection:
     """Autocommit; no server-side prepared statements, which a transaction-mode pooler would break."""
+    if problem := database_url_problem(url):  # psycopg's own error would read the string as key=value options
+        raise ValueError(f"DATABASE_URL is not usable: {problem}")
     return psycopg.connect(url, autocommit=True, connect_timeout=20, prepare_threshold=None)
 
 

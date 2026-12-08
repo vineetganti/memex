@@ -100,6 +100,8 @@ def child_env(base: dict[str, str] | None = None, allow_api_key: bool = False) -
             continue
         if (key in _STRIP_EXACT and not (allow_api_key and key == "ANTHROPIC_API_KEY")) or key.startswith("CLAUDE_CODE_"):
             del env[key]
+    if env.get("CLAUDE_CODE_OAUTH_TOKEN"):  # a token has no whitespace; a pasted one can bring a line break from a wrapped terminal
+        env["CLAUDE_CODE_OAUTH_TOKEN"] = "".join(env["CLAUDE_CODE_OAUTH_TOKEN"].split())
     return env
 
 

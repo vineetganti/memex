@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 @dataclass(frozen=True)
 class Settings:
     # The shared pool: Supabase's Session pooler string. Empty = the local SQLite file below (tests, offline runs).
-    database_url: str = os.getenv("DATABASE_URL", "")
+    database_url: str = os.getenv("DATABASE_URL", "").strip()
     db_path: Path = ROOT / os.getenv("DB_PATH", "data/memex.sqlite")
     usage_log: Path = ROOT / "data" / "llm_usage.jsonl"
     redirect_cache: Path = ROOT / "data" / "cache" / "redirects.sqlite"
@@ -26,3 +26,13 @@ class Settings:
 
 
 settings = Settings()
+
+
+def database_url_problem(url: str) -> str | None:
+    """What is wrong with a DATABASE_URL, in words that never repeat the value (it holds the password, and the daily
+    job's log is public). None when it looks like a connection string."""
+    if not url or url.startswith(("postgresql://", "postgres://")):
+        return None
+    if url.upper().startswith("DATABASE_URL"):
+        return "it starts with the variable's name: keep only the part from postgresql:// on"
+    return "it should be the connection string alone, starting with postgresql://"

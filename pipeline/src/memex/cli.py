@@ -7,6 +7,7 @@ instead, with no budget unless `--max-calls` gives one. `--dry-run` reports what
 `memex migrate` applies supabase/migrations to the DATABASE_URL database.
 `memex import OLD_DB` copies the old pipeline's SQLite database into that database, once."""
 import argparse
+import os
 import sys
 from collections import Counter
 from pathlib import Path
@@ -27,6 +28,9 @@ def _check_auth() -> None:
     """Stop before any work when Claude is not on the subscription. Prints only the method, never the account."""
     from memex.summarize.backend import ClaudeCliBackend, LLMError
 
+    token = "".join(os.getenv("CLAUDE_CODE_OAUTH_TOKEN", "").split())
+    if token and not token.startswith("sk-ant-oat"):  # never print any of it: the log is public
+        sys.exit("Claude is not ready: CLAUDE_CODE_OAUTH_TOKEN is not a setup-token (those start with sk-ant-oat01-)")
     try:
         status = ClaudeCliBackend().check_auth()
     except LLMError as e:
@@ -45,9 +49,11 @@ def _show_errors(llm_errors: list[tuple[str, str]]) -> None:
 def _daily(args: argparse.Namespace) -> None:
     import json
 
-    from memex.config import settings
+    from memex.config import database_url_problem, settings
     from memex.db.store import open_store
 
+    if problem := database_url_problem(settings.database_url):
+        sys.exit(f"The DATABASE_URL secret is not usable: {problem}")
     print("Pool:", f"Postgres at {urlsplit(settings.database_url).hostname}" if settings.database_url else "local SQLite file",
           "(dry run: nothing is written)" if args.dry_run else "")
     if not args.dry_run:

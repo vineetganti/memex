@@ -46,6 +46,8 @@ A red run in the Actions tab, and an email from GitHub, mean one of these:
 | What the log says | Cause | Fix |
 |---|---|---|
 | `The DATABASE_URL secret is not set` | the secret is missing | add it (see Secrets) |
+| `The DATABASE_URL secret is not usable: ...` | the secret holds more than the connection string, for example the `DATABASE_URL=` from a `.env` line | update it with only the part from `postgresql://` on |
+| `CLAUDE_CODE_OAUTH_TOKEN is not a setup-token` | the secret holds something else | update it with the `sk-ant-oat01-` token (a line break inside it is fine: the job removes whitespace) |
 | `Claude is not ready: Not logged in` | `CLAUDE_CODE_OAUTH_TOKEN` is missing | add it |
 | `The run failed: grading stopped, 401: Claude rejected the token` (or 403) | the token is wrong (a piece missing, or a line break or space copied with it), expired or revoked. The `Claude: signed in with oauth_token` line above it does not prove the token works: it only shows that the secret is set | renew it (below), copying the token as one line |
 | `The run failed: grading stopped, 429: ... usage limit was reached` | the subscription's usage limit was reached, often by other use the same day | nothing: the next run grades what was missed |
