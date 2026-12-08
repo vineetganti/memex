@@ -73,7 +73,8 @@ def test_two_mornings_learn_from_the_reading_in_between(pg, pg_conn):
     second = learn_and_pick(pg, DAY2, log=lambda m: None)
     assert second["cards"] == [10] and second["learned_from"][0] >= len(db) + len(mk)
     assert second["days_checked"] == 1  # 21 December's reading window closed at 05:00 on the 22nd
-    assert pg_conn.execute("select shown, read_enough, counted from reading_days").fetchone() == (10, len(db), False)
+    looked, counted = pg_conn.execute("select looked, counted from reading_days where shown = 10").fetchone()
+    assert (looked, counted) == (len(db), False)  # the markets bounces and the unopened cards had no fair look
     day2 = cards(pg_conn, DAY2)
     assert not {c[1] for c in day2} & {c[1] for c in day1}  # never shown twice
     def count(day, topic):

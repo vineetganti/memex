@@ -225,10 +225,10 @@ def test_the_database_refuses_readings_that_could_not_have_happened(db):
 
 
 def test_the_app_may_read_its_streak_days_but_not_write_them(db):
-    db.execute("insert into reading_days (reader_id, feed_date, shown, read_enough, counted) values"
-               " (%s, '2026-12-09', 10, 10, true), (%s, '2026-12-09', 10, 3, false)", (A, B))
+    db.execute("insert into reading_days (reader_id, feed_date, shown, looked, attention, pace_wpm, counted) values"
+               " (%s, '2026-12-09', 10, 10, 0.7, 230, true), (%s, '2026-12-09', 10, 3, 0.2, 230, false)", (A, B))
     with signed_in(db, A):
-        assert db.execute("select read_enough, counted from reading_days").fetchall() == [(10, True)]
+        assert db.execute("select looked, counted from reading_days").fetchall() == [(10, True)]
     with pytest.raises(psycopg.errors.InsufficientPrivilege), signed_in(db, A):
         db.execute("update reading_days set counted = true")
 

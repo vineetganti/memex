@@ -83,13 +83,14 @@ class Engagement:
     parts: dict = field(default_factory=dict)  # how e was reached, kept in the engagement table
 
 
-def expected_seconds(words: int | None) -> float:
-    return min(MAX_EXPECTED_S, max(MIN_EXPECTED_S, (words or DEFAULT_WORDS) / WORDS_PER_MINUTE * 60))
+def expected_seconds(words: int | None, wpm: float = WORDS_PER_MINUTE) -> float:
+    """How long the article takes to read at wpm words a minute (the streak passes the reader's own pace)."""
+    return min(MAX_EXPECTED_S, max(MIN_EXPECTED_S, (words or DEFAULT_WORDS) / wpm * 60))
 
 
-def completion(active_ms: int, max_depth: float, words: int | None) -> tuple[float, float, float]:
+def completion(active_ms: int, max_depth: float, words: int | None, wpm: float = WORDS_PER_MINUTE) -> tuple[float, float, float]:
     """(c, t, d) for the reading of one article."""
-    t = min(1.0, active_ms / 1000 / expected_seconds(words))
+    t = min(1.0, active_ms / 1000 / expected_seconds(words, wpm))
     d = min(1.0, max_depth / END_DEPTH)
     return min(t, d), t, d
 

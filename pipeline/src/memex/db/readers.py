@@ -138,10 +138,11 @@ class ReaderTables:
 
     def save_days(self, reader_id: str, rows: list[Day]) -> None:
         with self.store._lock, self.store.conn.transaction(), self.store.conn.cursor() as cur:
-            cur.executemany("insert into reading_days (reader_id, feed_date, shown, read_enough, counted) values"
-                            " (%s, %s, %s, %s, %s) on conflict (reader_id, feed_date) do update set shown = excluded.shown,"
-                            " read_enough = excluded.read_enough, counted = excluded.counted, computed_at = now()",
-                            [(reader_id, d.feed_date, d.shown, d.read_enough, d.counted) for d in rows])
+            cur.executemany("insert into reading_days (reader_id, feed_date, shown, looked, attention, pace_wpm, counted)"
+                            " values (%s, %s, %s, %s, %s, %s, %s) on conflict (reader_id, feed_date) do update set"
+                            " shown = excluded.shown, looked = excluded.looked, attention = excluded.attention,"
+                            " pace_wpm = excluded.pace_wpm, counted = excluded.counted, computed_at = now()",
+                            [(reader_id, d.feed_date, d.shown, d.looked, d.attention, d.pace_wpm, d.counted) for d in rows])
 
     def drop_old_snapshots(self) -> int:
         return self._exec("delete from taste_snapshots where taken_at < now() - interval '7 days'").rowcount

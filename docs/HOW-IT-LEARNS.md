@@ -119,14 +119,32 @@ and the bonus with it the next morning. The collections you file saves in only s
 
 ## The reading streak
 
-A feed day counts towards the streak when **every** card on it reached the "read" band: completion `c` of at least 0.4,
-with at least 10 s of reading ([`rank/streak.py`](../pipeline/src/memex/rank/streak.py)). On a day the pool was thin,
-"every card" means every card shown. Only reading counts. The save, share and reopen bonuses do not, and a cleared card
-was never read, so a day with one cannot count.
+Interest varies from card to card, so the streak does not ask for every card to be read alike. A feed day counts when
+([`rank/streak.py`](../pipeline/src/memex/rank/streak.py)):
+
+1. **Every card had a fair look:** at least 15 s of reading and completion `c` of at least 0.1, about a tenth of the
+   article in time and in scroll. A card that was never opened, or was cleared, has no look, so that day cannot count.
+2. **The day had enough attention.** Each card's attention is `q = min(1, c / 0.5)`: reading half of it is full
+   attention, a quick look is a little. The day's attention is the mean of `q`, weighted by the square root of each
+   card's expected minutes, and it must reach **0.6**. A long piece weighs more than a short one, but one long read
+   cannot carry a day of short ones.
+
+In practice: about half the cards read properly and a fair look at the rest passes; a quick look at all ten does not,
+and neither does reading nine and skipping one. On a day the pool was thin, the day's cards are however many it had.
+
+**Your own pace.** Time share is measured against your reading speed, not the usual 230 words a minute: the median
+words a minute of the articles you finished, pulled towards 230 as if 5 finished reads at 230 were added, and kept
+between 150 and 350. A fast reader is not marked down because the usual pace says they cannot have read that far yet.
+A slow reader gains nothing they have not read, because `c` needs depth as well as time. A "finished" reading faster
+than 500 words a minute is a flick and says nothing about pace.
+
+**Fixed bars.** Only the pace is personal. The bars (the look, 0.5, 0.6) never move with your history: a bar that
+follows you drifts down when you coast, which is a way to game it.
 
 - **The window.** Reading for a day counts until 05:00 the next morning, local time. The morning job then stores the
-  day in `reading_days` (cards shown, cards read enough, counted or not). It works out the last 7 final days again each
-  morning, so reading the phone sent late, after being offline, still counts.
+  day in `reading_days`: cards shown, cards with a fair look, the day's attention, the pace used, and whether it
+  counted. It works out the last 7 final days again each morning, so reading the phone sent late, after being offline,
+  still counts.
 - **The streak** is the number of counted days in a row up to the latest final day. Days without cards (a failed run)
   are skipped: they neither count nor break it. Reset and Restore do not touch it: it is about reading, not taste.
 - **What keeps it honest:**
@@ -138,7 +156,10 @@ was never read, so a day with one cannot count.
     passed since it opened by the server's clock, time or depth that goes down, and any change once it is closed.
   - The job credits a reading no more active time than the wall-clock time it spans. Readings that overlap share that
     time, so ten articles "read" at once count as one.
-  - `reading_days` is written only by the job. The app can read it but not change it.
+  - Faking a fast pace is bounded: at 350 words a minute the time asked for is at most about two thirds of the usual,
+    and depth is still needed.
+  - The save, share and reopen bonuses never count, and `reading_days` is written only by the job. The app can read it
+    but not change it.
 
   The checks use the server's clock and the times the phone reports. Someone with the account's sign-in and their own
   client could still send a made-up but self-consistent timeline. For a personal app that is the line: every shortcut
@@ -174,7 +195,9 @@ reading. Phase 5 tunes them on two weeks of real use.
 | A bounce | `BOUNCE_MS` | `rank/engagement.py` | 10 s | 5–20 s |
 | Where the end is | `END_DEPTH` | `rank/engagement.py` | 0.8 | 0.6–0.95 |
 | Score bands | `BANDS`, `FINISHED`, `BOUNCE`, `BONUS`, `PASSED_OVER`, `CLEARED`, `SAVED_UNREAD` | `rank/engagement.py` | the table above | keep them in order, between −1 and 1 |
-| What a streak day needs | `STREAK_MIN_C` | `rank/streak.py` | 0.4 (the "read" band) | 0.15–0.75 |
+| A fair look | `LOOK_MS`, `LOOK_C` | `rank/streak.py` | 15 s, 0.1 | 10–30 s, 0.05–0.2 |
+| Full attention to a card, and what a day needs | `FULL_C`, `DAY_SHARE` | `rank/streak.py` | 0.5, 0.6 | 0.3–0.75, 0.4–0.8 |
+| The personal pace | `PRIOR_READS`, `PACE_LIMITS`, `SKIM_WPM` | `rank/streak.py` | 5, 150–350, 500 | 3–20, keep around 230, 400–700 |
 | When a day's reading closes | `DAY_ENDS` | `rank/streak.py` | 05:00 the next morning | before the daily job, 05:00 IST |
 | How long tastes last | `HALF_LIFE_DAYS` | `rank/taste.py` | 30 | 14–90 |
 | How long the old ratings last | `SEED_HALF_LIFE_DAYS` | `rank/taste.py` | 7 | 3–14 |
@@ -201,5 +224,6 @@ reading. Phase 5 tunes them on two weeks of real use.
 - **The reader tables' security** ([`tests/test_reader_tables.py`](../pipeline/tests/test_reader_tables.py)): each
   signed-in user reaches only their own rows, and only the columns the app may change. Reset and Restore, saves and
   collections, Delete my data, and the readings the database refuses are tested there too.
-- **The streak** ([`tests/test_streak.py`](../pipeline/tests/test_streak.py)): nine of ten, a skim or a flick does not
-  count; ten articles claimed at once count as one; the 05:00 window; thin days and days without cards.
+- **The streak** ([`tests/test_streak.py`](../pipeline/tests/test_streak.py)): deep on some cards and a look at the rest
+  counts; a look at everything, nine of ten, a flick, or one long read carrying short ones does not; ten articles
+  claimed at once count as one; the personal pace, its bounds and a fast reader; the 05:00 window; thin days.
