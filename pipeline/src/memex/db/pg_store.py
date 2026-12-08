@@ -129,3 +129,49 @@ class PgStore:
             self._exec("update articles a set title_vec = v.vec::real[]::extensions.vector from"
                        " unnest(%s::text[], %s::text[]) as v(url_key, vec) where a.url_key = v.url_key",
                        ([k for k, _ in rows], ["{" + ",".join(map(str, _floats(v))) + "}" for _, v in rows]))
+
+    SOURCE_COLUMNS = "id, name, url, host, kind, feed, origin, state, found_on, note, added_at, reviewed_at"
+
+    def add_sources(self, rows: list[dict]) -> int:
+        """Insert the sources not known yet (by id); a known one is left as it is. Returns how many were new."""
+        added = 0
+        for r in rows:
+            added += self._exec(
+                "insert into sources (id, name, url, host, kind, feed, origin, state, found_on, note)"
+                " values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) on conflict (id) do nothing",
+                (r["id"], r["name"], r["url"], r["host"], r["kind"], r["feed"], r["origin"], r["state"], r.get("found_on"),
+                 r.get("note", ""))).rowcount
+        return added
+
+    def sources(self, *, origin: str | None = None, states: tuple[str, ...] | None = None) -> list[dict]:
+        where, args = [], []
+        if origin:
+            where.append("origin = %s")
+            args.append(origin)
+        if states:
+            where.append("state = any(%s)")
+            args.append(list(states))
+        cur = self._exec(f"select {self.SOURCE_COLUMNS} from sources {'where ' + ' and '.join(where) if where else ''}"
+                         " order by added_at, id", tuple(args))
+        cols = [c.name for c in cur.description]
+        rows = [dict(zip(cols, values, strict=True)) for values in cur.fetchall()]
+        for r in rows:
+            r["added_at"], r["reviewed_at"] = _iso(r["added_at"]), _iso(r["reviewed_at"])
+        return rows
+
+    def set_source_state(self, source_id: str, state: str, note: str) -> None:
+        self._exec("update sources set state = %s, note = %s, reviewed_at = now() where id = %s", (state, note, source_id))
+
+    def source_stats(self) -> dict[str, dict]:
+        """Per source id: articles graded and admitted, the newest published date (ISO text, or None), the urls handled and
+        how many of those were paywalled, blocked or disallowed."""
+        stats = {r[0]: {"graded": r[1], "admitted": r[2], "newest": _iso(r[3]), "handled": 0, "unreadable": 0}
+                 for r in self._exec("select source_id, count(*), count(*) filter (where state = 'admitted'), max(published_at)"
+                                     " from articles where state in ('admitted', 'rejected') group by source_id").fetchall()}
+        for sid, handled, unreadable in self._exec(
+                "select source_id, count(*), count(*) filter (where outcome in ('skipped:paywalled', 'skipped:blocked',"
+                " 'skipped:robots')) from seen_urls group by source_id").fetchall():
+            stats.setdefault(sid, {"graded": 0, "admitted": 0, "newest": None})
+            stats[sid].update(handled=handled, unreadable=unreadable)
+        return stats
+

@@ -43,7 +43,8 @@ The tests accept only a local server, and they work in their own `memex_test` da
 ## Commands
 
 ```text
-memex daily [--days 3] [--cap 5] [--max-docs 60] [--archive 1] [--refresh]
+memex daily [--feed engineering] [--days 3] [--cap 5] [--max-docs 60] [--archive 1] [--refresh]
+memex sources sync|discover|review|list   the sources table: seed it from the registry, find feeds, retire quiet ones
 memex grade URL [--model MODEL]     grade one article and print the result, without storing it
 memex migrate                       apply ../supabase/migrations to the DATABASE_URL database (each file once)
 memex import OLD_DB                 copy the old pipeline's SQLite database into it, once (running it again adds nothing)
@@ -73,6 +74,29 @@ Papers are graded on their abstract. arxiv.org bars its HTML pages to crawlers a
 requests, so its pages are never fetched; the reader opens the abstract page. Any arXiv link (abstract or PDF, any
 version) counts as the same paper. Hubs skip the `--days` window: they pick recent items themselves, and arXiv lists
 Friday's papers after the weekend. `memex daily --feed hubs` reads only the hubs.
+
+### Back-dated picks
+
+Every run also resurfaces up to `--archive` older articles (default 1), one list per turn, starting at a different
+list each day, with at most 3 tries so a bad day costs a bounded number of model calls. The lists are:
+
+- the posts older than 14 days of every RSS feed and sitemap (all of a feed's posts once it has been silent for 90
+  days), newest first, stored with `via = archive`;
+- Hacker News stories from past years with at least 300 points, one search per topic of the taxonomy for three topics
+  a day in turn (every topic comes round in nine days), best match first, stored with `via = hn-evergreen`. Once the
+  app records reading (phase 3), the reader's top topics of the week replace the rotation.
+
+A back-dated pick must grade 4 or more. The free checks apply to them too.
+
+### Sources that look after themselves
+
+The `sources` table holds every source the pipeline reads. `memex sources sync` seeds it from the registry. After
+that `memex sources discover` looks at the sites of well-graded articles that Hacker News and Lobsters brought in, finds
+the site's feed from its `<link rel="alternate">` tag (robots.txt respected, https only), and adds it on probation: at
+most 5 a run, 10 a week and 200 in all. `memex daily --feed discovered` reads them. `memex sources review` is the
+weekly pass: a discovered source goes dormant when it is silent for 90 days or fewer than 2 in 10 of its first 10 articles
+are admitted, and blocked when most of its urls are paywalled or refused. Seed sources are never changed. A probation
+source becomes active after 3 good reads, which needs the app (phase 3); until then it is read like an active one.
 
 ## How an article is graded
 
@@ -119,7 +143,7 @@ two-line summary (for picking the day's ten, phase 3).
 | `src/memex/db/migrate.py` | applies `../supabase/migrations`, recording each in the Supabase CLI's history table |
 | `src/memex/db/legacy.py` | the one-time import of the old pipeline's database |
 | `src/memex/parse/` | URL canonicalisation, HTML to text, links, paywall and redirect handling |
-| `src/memex/sources/` | the seed registry; RSS, sitemap, listing-page and hub readers; the NITI and EDGAR adapters (`adapters.py`); full-text fetching |
+| `src/memex/sources/` | the seed registry; RSS, sitemap, listing-page and hub readers; the NITI and EDGAR adapters (`adapters.py`); feed discovery and the weekly review (`discover.py`); full-text fetching |
 | `src/memex/summarize/` | the locked-down `claude -p` backend, the prompt, the grading call, the admission rule and the number check |
 | `tests/` | unit tests, with no network and no model calls; the Postgres ones need `TEST_DATABASE_URL` |
 | `evals/` | the model-choice and domain-gate evals and their results |

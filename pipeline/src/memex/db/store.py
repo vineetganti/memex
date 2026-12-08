@@ -34,6 +34,10 @@ class PoolStore(Protocol):
     def title_index(self) -> tuple[list[str], list[str], np.ndarray]: ...
     def titles_without_vectors(self) -> list[tuple[str, str]]: ...
     def set_title_vectors(self, rows: list[tuple[str, np.ndarray]]) -> None: ...
+    def add_sources(self, rows: list[dict]) -> int: ...
+    def sources(self, *, origin: str | None = None, states: tuple[str, ...] | None = None) -> list[dict]: ...
+    def set_source_state(self, source_id: str, state: str, note: str) -> None: ...
+    def source_stats(self) -> dict[str, dict]: ...
 
 
 def open_store() -> PoolStore:
@@ -56,6 +60,9 @@ CREATE TABLE IF NOT EXISTS page_state (
     url_key TEXT PRIMARY KEY, lastmod TEXT, text_hash TEXT, checked_at TEXT);
 CREATE TABLE IF NOT EXISTS http_validators (
     url TEXT PRIMARY KEY, etag TEXT, last_modified TEXT);
+CREATE TABLE IF NOT EXISTS sources (
+    id TEXT PRIMARY KEY, name TEXT, url TEXT, host TEXT, kind TEXT, feed TEXT, origin TEXT, state TEXT, found_on TEXT,
+    note TEXT NOT NULL DEFAULT '', added_at TEXT, reviewed_at TEXT);
 """
 ARTICLE_COLUMNS = ("url_key, doc_id, source_id, url, host, title, published, graded_at, domain, topics, category, type, quality,"
                    " confidence, is_promotional, breakthrough, open_source, highlight_note, summary, why, unverified_numbers, state,"
@@ -121,8 +128,8 @@ class Store:
                      reason: str | None, via: str, title_vec: np.ndarray | None = None,
                      embedding: np.ndarray | None = None) -> None:
         """One graded article: state 'admitted' (in the pool) or 'rejected' (reason says why). via says how it was found:
-        'seed' (a feed's new post), a hub's id ('hn', 'lobsters', 'hf-papers', 'arxiv') or 'archive' (an old post from a
-        dormant blog). A later grade of the same URL replaces it, keeping the vectors it does not bring."""
+        'seed' (a feed's new post), a hub's id ('hn', 'lobsters', 'hf-papers', 'arxiv'), 'archive' (a back-dated post from a
+        feed or sitemap, older than ARCHIVE_AGE_DAYS) or 'hn-evergreen' (an old, much-upvoted story). A later grade of the same URL replaces it, keeping the vectors it does not bring."""
         row = (url_key, grade.doc_id, grade.source, grade.url, urlsplit(grade.url).netloc, grade.title, published,
                time.strftime("%Y-%m-%dT%H:%M:%S"), grade.domain, json.dumps(grade.topics), grade.category, grade.type, grade.quality,
                grade.confidence, int(grade.is_promotional), int(grade.breakthrough), int(grade.open_source), grade.highlight_note,
@@ -158,3 +165,51 @@ class Store:
         with self._lock:
             self.db.executemany("UPDATE articles SET title_vec = ? WHERE url_key = ?", [(_blob(v), k) for k, v in rows])
             self.db.commit()
+
+    SOURCE_COLUMNS = "id, name, url, host, kind, feed, origin, state, found_on, note, added_at, reviewed_at"
+
+    def add_sources(self, rows: list[dict]) -> int:
+        """Insert the sources not known yet (by id); a known one is left as it is. Returns how many were new."""
+        with self._lock:
+            added = 0
+            for r in rows:
+                cur = self.db.execute(
+                    "INSERT OR IGNORE INTO sources (id, name, url, host, kind, feed, origin, state, found_on, note, added_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (r["id"], r["name"], r["url"], r["host"], r["kind"], r["feed"], r["origin"], r["state"], r.get("found_on"),
+                     r.get("note", ""), time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime())))
+                added += cur.rowcount
+            self.db.commit()
+            return added
+
+    def sources(self, *, origin: str | None = None, states: tuple[str, ...] | None = None) -> list[dict]:
+        where, args = [], []
+        if origin:
+            where.append("origin = ?")
+            args.append(origin)
+        if states:
+            where.append(f"state IN ({', '.join('?' * len(states))})")
+            args += states
+        cur = self.db.execute(f"SELECT {self.SOURCE_COLUMNS} FROM sources {'WHERE ' + ' AND '.join(where) if where else ''}"
+                              " ORDER BY added_at, id", args)
+        cols = [c[0] for c in cur.description]
+        return [dict(zip(cols, r)) for r in cur.fetchall()]
+
+    def set_source_state(self, source_id: str, state: str, note: str) -> None:
+        with self._lock:
+            self.db.execute("UPDATE sources SET state = ?, note = ?, reviewed_at = ? WHERE id = ?",
+                            (state, note, time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()), source_id))
+            self.db.commit()
+
+    def source_stats(self) -> dict[str, dict]:
+        """Per source id: articles graded and admitted, the newest published date (ISO text, or None), the urls handled and
+        how many of those were paywalled, blocked or disallowed."""
+        stats = {r[0]: {"graded": r[1], "admitted": r[2] or 0, "newest": r[3], "handled": 0, "unreadable": 0}
+                 for r in self.db.execute("SELECT source_id, COUNT(*), SUM(state = 'admitted'), MAX(published) FROM articles"
+                                          " WHERE state IN ('admitted', 'rejected') GROUP BY source_id")}
+        for sid, handled, unreadable in self.db.execute(
+                "SELECT source_id, COUNT(*), SUM(outcome IN ('skipped:paywalled', 'skipped:blocked', 'skipped:robots'))"
+                " FROM seen_documents GROUP BY source_id"):
+            stats.setdefault(sid, {"graded": 0, "admitted": 0, "newest": None})
+            stats[sid].update(handled=handled, unreadable=unreadable or 0)
+        return stats

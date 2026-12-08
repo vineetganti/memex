@@ -13,7 +13,7 @@ os.environ["DATABASE_URL"] = ""
 
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 TEST_DB = "memex_test"  # the Postgres tests only ever write here, never to the database named in TEST_DATABASE_URL
-POOL_TABLES = "articles, seen_urls, page_state, http_validators, legacy_ratings"
+POOL_TABLES = "articles, seen_urls, page_state, http_validators, legacy_ratings, sources"
 
 
 def words_embed(texts) -> np.ndarray:
@@ -70,3 +70,19 @@ def pg_conn(pg_url):
     with connect(pg_url) as conn:
         conn.execute(f"truncate {POOL_TABLES} restart identity cascade")
         yield conn
+
+
+# One fixture for the tests that run on both stores: the SQLite Store and the Postgres PgStore.
+@pytest.fixture(params=["sqlite", "postgres"])
+def store(request, tmp_path):
+    from memex.db.store import Store
+
+    if request.param == "sqlite":
+        yield Store(tmp_path / "t.sqlite")
+        return
+    request.getfixturevalue("pg_conn")  # empties the tables, or skips without a test database
+    from memex.db.pg_store import PgStore
+
+    pg = PgStore(request.getfixturevalue("pg_url"))
+    yield pg
+    pg.close()

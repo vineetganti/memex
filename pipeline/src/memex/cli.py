@@ -101,6 +101,32 @@ def _import(args: argparse.Namespace) -> None:
         print(f"{table:16} {found:5} in the old database, {added:5} added, {found - added:5} already there")
 
 
+def _sources(args: argparse.Namespace) -> None:
+    from collections import Counter
+
+    from memex.db.store import open_store
+    from memex.sources import discover
+
+    store = open_store()
+    if args.action == "sync":
+        print(f"{discover.sync_registry(store)} registry sources added to the table.")
+    elif args.action == "discover":
+        added = discover.discover(store)
+        for row in added:
+            print(f"  probation: {row['id']:30} {row['url']}")
+        print(f"{len(added)} new sources found.")
+    elif args.action == "review":
+        changes = discover.review(store)
+        for sid, state, why in changes:
+            print(f"  {sid:30} -> {state}: {why}")
+        print(f"{len(changes)} discovered sources changed state.")
+    else:
+        rows = store.sources()
+        print(dict(Counter((r["origin"], r["state"]) for r in rows)))
+        for r in store.sources(origin="discovered"):
+            print(f"  {r['state']:10} {r['id']:30} {r['url']}")
+
+
 def main() -> None:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # Windows consoles default to cp1252
@@ -112,7 +138,7 @@ def main() -> None:
     daily.add_argument("--days", type=int, default=3, help="only entries from the last N days")
     daily.add_argument("--cap", type=int, default=5, help="max new entries per source per run")
     daily.add_argument("--max-docs", type=int, default=60, help="max documents per run")
-    daily.add_argument("--archive", type=int, default=1, help="old posts to resurface per run from blogs silent for 90+ days (0 = none)")
+    daily.add_argument("--archive", type=int, default=1, help="back-dated posts to resurface per run: older posts of any feed, and Hacker News evergreen (0 = none)")
     daily.add_argument("--refresh", action="store_true", help="grade items already seen in the window again (after a prompt change)")
     daily.set_defaults(func=_daily)
 
@@ -127,6 +153,10 @@ def main() -> None:
     imp = sub.add_parser("import", help="copy the old pipeline's SQLite database into the DATABASE_URL database, once")
     imp.add_argument("old_db", type=Path, help="the old pipeline's SQLite file (opened read-only)")
     imp.set_defaults(func=_import)
+
+    srcs = sub.add_parser("sources", help="the sources table: sync the registry, discover feeds, review, list")
+    srcs.add_argument("action", choices=["sync", "discover", "review", "list"])
+    srcs.set_defaults(func=_sources)
 
     args = parser.parse_args()
     args.func(args)

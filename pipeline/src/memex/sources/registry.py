@@ -21,14 +21,16 @@ FEEDS: dict[str, str] = {
     "science": "Science and research",
     "aerospace-defence": "Aerospace and defence",
     "hubs": "Hubs: Hacker News, Lobsters and papers",
+    "discovered": "Discovered sites",  # found by sources/discover.py, kept in the sources table
 }
+READABLE = ("rss", "sitemap", "page", "hub", "adapter")  # the kinds the daily run reads; email and none are records only
 ENGINEERING_SECTIONS: dict[str, str] = {
     "ai-lab": "AI labs and research",
     "bigtech": "Big tech engineering",
     "infra": "Infrastructure and developer platforms",
     "product": "Product and startup engineering",
     "india": "Indian scale engineering",
-    "archive": "From the archive: older reads from dormant blogs",  # filled by daily.py, never by a source's own section
+    "archive": "From the archive: older reads from the feeds",  # filled by daily.py, never by a source's own section
 }
 
 

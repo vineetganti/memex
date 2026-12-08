@@ -120,7 +120,7 @@ def test_the_daily_run_keeps_a_hubs_order_and_cap_and_stores_its_id(tmp_path):
     listing = [FeedEntry(f"Story {n}", f"https://s.dev/{n}", NOW - timedelta(hours=h), body) for n, h in (("top", 30), ("next", 2), ("third", 1))]
     store = Store(tmp_path / "t.sqlite")
     rep = run_feed(store=store, sources=[hn], now=NOW, per_source_cap=5, fetch_hub=lambda s, st, n: listing, grade=fake_grade(),
-                   log=lambda m: None)
+                   fetch_hub_archive=lambda s, st, n: [], log=lambda m: None)
     assert sorted(f.item.title for f in rep.items) == ["Story next", "Story top"] and rep.over_cap == 1  # most points, not newest
     assert {r["via"] for r in store.articles()} == {"hn"}
 
@@ -136,3 +136,37 @@ def test_a_paper_is_graded_on_its_abstract_and_its_page_is_never_fetched(tmp_pat
     assert [f.item.title for f in rep.items] == ["Halving gate errors"] and fetched == []
     assert rep.skipped["too_short"] == 1 and store.articles()[0]["via"] == "arxiv"
 
+
+
+def test_evergreen_asks_for_old_stories_with_300_points_one_search_per_topic():
+    hits = {"hits": [{"objectID": "9", "title": "How Postgres MVCC works", "url": "https://a.dev/mvcc", "points": 650,
+                      "created_at_i": 1500000000}, {"objectID": "8", "title": "", "url": "https://a.dev/x", "points": 400,
+                                                    "created_at_i": 1500000000}]}
+    seen: list[httpx.Request] = []
+    hn = Source("hn", "Hacker News", "hubs", "hub", "https://hn.dev", cap=2)
+    lists = hubs.fetch_hub_archive(hn, now=NOW, client=client_for({"hn.algolia.com": hits}, seen), topics=["databases", "quantum"])
+    assert [[e.title for e in entries] for entries in lists] == [["How Postgres MVCC works"]] * 2
+    assert [r.url.params["query"] for r in seen] == [hubs.EVERGREEN_QUERIES["databases"], hubs.EVERGREEN_QUERIES["quantum"]]
+    filters = seen[0].url.params["numericFilters"]
+    assert "points>=300" in filters and f"created_at_i<{int((NOW - timedelta(days=14)).timestamp())}" in filters
+    assert hubs.fetch_hub_archive(Source("arxiv", "arXiv", "hubs", "hub", "https://x.dev"), now=NOW, client=client_for({})) == []
+
+
+def test_every_topic_has_a_query_and_comes_round_within_nine_days():
+    from memex.taxonomy import TOPIC_KEYS
+    assert set(hubs.EVERGREEN_QUERIES) == set(TOPIC_KEYS)
+    days = [NOW + timedelta(days=d) for d in range(9)]
+    assert {t for d in days for t in hubs.evergreen_topics(d)} == set(TOPIC_KEYS)
+    assert len(set(hubs.evergreen_topics(NOW))) == 3
+
+
+def test_the_daily_run_takes_a_back_dated_pick_from_hacker_news_evergreen_first_of_its_list(tmp_path):
+    hn = Source("hn", "Hacker News", "hubs", "hub", "https://hn.dev", cap=2)
+    body = "<p>" + "Latency fell by 42 percent after the change. " * 60 + "</p>"
+    old = [FeedEntry("Why Postgres is fast", "https://s.dev/pg", NOW - timedelta(days=900), body),
+           FeedEntry("A second classic", "https://s.dev/two", NOW - timedelta(days=800), body)]
+    store = Store(tmp_path / "t.sqlite")
+    rep = run_feed(store=store, sources=[hn], now=NOW, fetch_hub=lambda s, st, n: [], fetch_hub_archive=lambda s, st, n: [old],
+                   grade=fake_grade(), log=lambda m: None)
+    assert rep.archive_picked == ["https://s.dev/pg"]  # the hub's own order, not the newest
+    assert [r["via"] for r in store.articles()] == ["hn-evergreen"]

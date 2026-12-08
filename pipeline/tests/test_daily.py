@@ -179,3 +179,11 @@ def test_archive_pick_is_marked_as_archive_and_keeps_its_original_date(tmp_path)
     rows = store.articles()
     assert len(rows) == 1 and rows[0]["via"] == "archive" and rows[0]["state"] == "admitted"
     assert rows[0]["published"][:4] == str((NOW - timedelta(days=400)).year)  # the original date is kept for display
+
+
+def test_an_active_feeds_posts_older_than_14_days_are_back_dated_candidates(tmp_path):
+    feeds = {A.url: [entry("new", 1), entry("mid", 10), entry("old", 40)], OLD.url: [], OLD2.url: []}
+    rep, store = archive_run(tmp_path, feeds, days=3)
+    assert rep.dormant == []  # A posted yesterday, and the other two feeds are empty: none is dormant
+    assert rep.archive_picked == ["https://x.dev/old"]  # 10 days old is neither fresh (window 3) nor back-dated (14)
+    assert {r["url"].rsplit("/", 1)[-1]: r["via"] for r in store.articles()} == {"new": "seed", "old": "archive"}

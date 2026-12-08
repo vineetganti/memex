@@ -8,7 +8,6 @@ import psycopg
 import pytest
 
 from memex.db.migrate import MIGRATIONS, migrate
-from memex.db.store import Store
 from memex.schemas import Grade
 
 
@@ -17,19 +16,6 @@ def grade(url="https://x.dev/a", **kw) -> Grade:
                 confidence="high", is_promotional=False, breakthrough=True, open_source=False, highlight_note="n",
                 summary_2_lines="s", why_it_matters="w", doc_id="d1", source="src", title="T", url=url)
     return Grade(**{**base, **kw})
-
-
-@pytest.fixture(params=["sqlite", "postgres"])
-def store(request, tmp_path):
-    if request.param == "sqlite":
-        yield Store(tmp_path / "t.sqlite")
-        return
-    request.getfixturevalue("pg_conn")  # empties the tables, or skips without a test database
-    from memex.db.pg_store import PgStore
-
-    pg = PgStore(request.getfixturevalue("pg_url"))
-    yield pg
-    pg.close()
 
 
 def test_page_state_keeps_the_old_hash_when_none_is_given(store):
@@ -97,7 +83,7 @@ def test_migrations_apply_once_and_lock_every_table(pg_conn):
     assert migrate(pg_conn) == []  # the session fixture applied them all
     rls = dict(pg_conn.execute("select relname, relrowsecurity from pg_class"
                                " where relnamespace = 'public'::regnamespace and relkind = 'r'").fetchall())
-    assert set(rls) >= {"articles", "seen_urls", "page_state", "http_validators", "legacy_ratings"}
+    assert set(rls) >= {"articles", "seen_urls", "page_state", "http_validators", "legacy_ratings", "sources"}
     assert all(rls.values())  # row-level security on every table: the app's keys see nothing without a policy
     versions = [r[0] for r in pg_conn.execute("select version from supabase_migrations.schema_migrations order by version")]
     assert versions == sorted(p.stem.split("_", 1)[0] for p in MIGRATIONS.glob("*.sql"))
