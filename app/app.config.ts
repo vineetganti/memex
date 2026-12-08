@@ -58,7 +58,9 @@ const config: ExpoConfig = {
     ["expo-notifications", { enableBackgroundRemoteNotifications: false }], // local notifications only (src/lib/notify.ts)
   ],
   runtimeVersion: `exposdk:${sdkMajor}.0.0`,
-  updates: { url: `https://u.expo.dev/${projectId}` },
+  // The channel header tells EAS Update which channel a build made in Xcode follows; prebuild writes it into
+  // ios/Expo.plist. Expo Go ignores it (the update link names the channel instead).
+  updates: { url: `https://u.expo.dev/${projectId}`, requestHeaders: { "expo-channel-name": "production" } },
   extra: { eas: { projectId } },
   experiments: {
     typedRoutes: true,

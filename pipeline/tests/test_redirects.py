@@ -1,3 +1,5 @@
+"""Tracking redirects (parse/redirects.py): unwrapped offline where possible, followed only through trackers, and
+never into unsubscribe or social links."""
 import httpx
 
 from memex.parse.canonicalize import canonicalize, is_content_link

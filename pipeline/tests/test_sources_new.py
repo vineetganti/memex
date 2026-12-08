@@ -1,3 +1,4 @@
+"""Full-text fetching (sources/article.py: robots.txt, skip reasons) and the NITI and EDGAR adapters' parsing."""
 from types import SimpleNamespace
 
 import httpx

@@ -1,3 +1,5 @@
+"""The page poller (sources/pagepoll.py): which links count as articles, 304s cost nothing, and page sources go
+through the daily run like the others."""
 import httpx
 
 from memex.daily import run_feed

@@ -1,3 +1,5 @@
+"""The sitemap watcher (sources/sitemap.py): dates, include paths, unchanged sitemaps cost nothing, and watched pages
+are graded again only when their text really changed."""
 from datetime import timedelta
 
 import httpx

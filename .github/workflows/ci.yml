@@ -1,7 +1,8 @@
 # The pipeline's and the app's tests on every push and pull request. Pipeline: Postgres ones included (a throwaway
 # pgvector database in a service container). No secrets: the tests never call Claude, never download the embedding
 # model and never reach Supabase (pipeline/tests/conftest.py). App: jest (the colour-contrast check among them),
-# TypeScript and expo-doctor.
+# TypeScript and expo-doctor. Docs: scripts/check-docs.mjs (every file and command a guide names exists; every source
+# file opens with a comment).
 name: CI
 
 on:
@@ -57,3 +58,13 @@ jobs:
       - run: npm test
       - run: npm run typecheck
       - run: npx --yes expo-doctor
+
+  docs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - run: node scripts/check-docs.mjs

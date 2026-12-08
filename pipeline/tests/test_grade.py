@@ -1,11 +1,14 @@
 """The grading contract: the prompt lists every domain and topic, the schema accepts nothing else, and the admission rule."""
+import re
+from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 
 from memex.schemas import GradeOut
 from memex.summarize.grade import admit
 from memex.summarize.prompts import GRADE_SYSTEM
-from memex.taxonomy import DOMAINS, TOPIC_DOMAIN, TOPIC_KEYS
+from memex.taxonomy import ANCHORS, DOMAINS, TOPIC_DOMAIN, TOPIC_KEYS, TOPIC_LABELS
 
 
 def out(**kw):
@@ -20,6 +23,14 @@ def test_every_topic_belongs_to_one_domain_and_the_prompt_lists_them_all():
         assert f"  {key} = {name}; topics: " in GRADE_SYSTEM
         assert all(f"{t} (" in GRADE_SYSTEM for t in topics)
 
+
+
+def test_every_topic_has_a_label_and_gate_headlines_and_the_app_shows_the_same_labels():
+    assert set(TOPIC_LABELS) == set(ANCHORS) == set(TOPIC_KEYS)
+    app = (Path(__file__).parents[2] / "app" / "src" / "lib" / "topics.ts").read_text(encoding="utf-8")
+    body = app.split("TOPIC_LABELS: Record<string, string> = {", 1)[1].split("};", 1)[0]
+    pairs = re.findall(r'"?([a-z-]+)"?:\s*"([^"]*)"', body)
+    assert dict(pairs) == TOPIC_LABELS, "app/src/lib/topics.ts must match TOPIC_LABELS in taxonomy.py"
 
 def test_the_schema_rejects_unknown_domains_topics_and_out_of_range_values():
     for bad in (dict(domain="sports"), dict(topics=["football"]), dict(quality=0), dict(quality=6), dict(confidence="certain")):

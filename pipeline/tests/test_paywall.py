@@ -1,3 +1,4 @@
+"""Paywalled story cards (parse/paywall.py) are removed from text and links; without the marker nothing is."""
 from memex.parse.html_to_text import html_to_text
 from memex.parse.links import extract_links
 

@@ -1,8 +1,8 @@
 # Memex pipeline
 
 The Python half of Memex: the daily job that collects articles in the owner's domains and grades each one with Claude
-(`claude -p` on a Claude subscription, never an API key). Phase 3 adds learning from reading time and the pick of ten
-articles a day.
+(`claude -p` on a Claude subscription, never an API key). Then it learns from each reader's reading time and picks
+their 10 articles for the day.
 
 Every morning it fetches the feeds and grades what is new, within a fixed Claude budget. Two free local checks come first: a domain gate drops headlines
 outside the owner's domains, and a near-duplicate check drops a story the pool already has. Only articles in the owner's

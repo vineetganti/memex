@@ -1,3 +1,5 @@
+"""The claude -p backend (summarize/backend.py): the locked-down command, the environment, errors raised, the token
+checks, and no email ever in a message."""
 import json
 import subprocess
 

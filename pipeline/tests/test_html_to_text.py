@@ -1,3 +1,4 @@
+"""HTML to text for the model: clean text with markdown links, and links canonical, de-duplicated and filtered."""
 from memex.parse.html_to_text import html_to_text
 from memex.parse.links import extract_links
 

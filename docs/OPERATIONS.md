@@ -1,7 +1,7 @@
 # Running Memex
 
-How the daily job runs, what it needs, and what to do when it stops. The app's half (Supabase settings for the app,
-Expo) is added in phase 4.
+How the daily job runs, what it needs, and what to do when it stops. The app's side (its Supabase settings, publishing
+updates, building on the Mac) is in [`app/README.md`](../app/README.md) and [`HANDOVER.md`](HANDOVER.md).
 
 ## The daily job
 

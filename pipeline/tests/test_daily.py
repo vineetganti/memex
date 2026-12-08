@@ -1,3 +1,5 @@
+"""One run over a feed (daily.run_feed) on the SQLite store: the window and cap, idempotent reruns, skip and retry
+rules, rejected articles kept with why, the number check and near-duplicate titles, include prefixes."""
 from datetime import datetime, timedelta, timezone
 
 from memex.daily import run_feed, url_key

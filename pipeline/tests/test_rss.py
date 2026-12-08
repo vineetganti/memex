@@ -1,3 +1,4 @@
+"""RSS and Atom (sources/rss.py): parsing, entry to Document, the paywall check, and the date formats real feeds use."""
 import pytest
 
 from memex.schemas import Document

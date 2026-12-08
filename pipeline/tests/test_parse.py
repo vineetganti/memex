@@ -1,3 +1,5 @@
+"""URL canonicalisation (parse/canonicalize.py): tracking parameters stripped, the same story equal, non-content links
+dropped."""
 from memex.parse.canonicalize import canonicalize, is_content_link
 
 

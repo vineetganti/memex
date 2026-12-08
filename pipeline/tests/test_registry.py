@@ -1,3 +1,4 @@
+"""The seed registry (sources/registry.py): unique ids, valid feeds and sections, and only usable sources read."""
 from memex.sources.registry import ENGINEERING_SECTIONS, FEEDS, SOURCES, by_feed
 
 
