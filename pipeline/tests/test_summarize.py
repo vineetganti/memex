@@ -3,7 +3,12 @@ import subprocess
 
 import pytest
 
-from memex.summarize.backend import ClaudeCliBackend, LLMError, child_env
+from memex.summarize.backend import (
+    ClaudeCliBackend,
+    ClaudeUnavailable,
+    LLMError,
+    child_env,
+)
 
 
 class FakeRunner:
@@ -81,3 +86,20 @@ def test_error_messages_never_carry_an_email_since_the_daily_logs_are_public():
         with pytest.raises(LLMError) as err:
             run(runner)
         assert "@" not in str(err.value) and "<email>" in str(err.value)
+
+
+def test_an_api_error_reports_claudes_reason_and_a_refusal_every_call_shares_stops_the_run():
+    # what `claude -p` prints, exit 1, for a bad CLAUDE_CODE_OAUTH_TOKEN (trimmed): the reason is at the end
+    bad_token = json.dumps({"duration_api_ms": 0, "usage": {"input_tokens": 0}, "is_error": True, "api_error_status": 401,
+                            "api_error_type": "authentication_error", "type": "result",
+                            "result": "Failed to authenticate. API Error: 401 OAuth access token is invalid."})
+    with pytest.raises(ClaudeUnavailable) as err:
+        run(FakeRunner(bad_token, returncode=1))
+    assert err.value.status == 401 and "OAuth access token is invalid" in str(err.value) and "duration_api_ms" not in str(err.value)
+    limit = json.dumps({"is_error": True, "api_error_status": 429, "result": "usage limit reached"})
+    with pytest.raises(ClaudeUnavailable) as err:
+        run(FakeRunner(limit, returncode=1))
+    assert err.value.status == 429
+    with pytest.raises(LLMError) as err:  # a server error may pass: the next call is tried
+        run(FakeRunner(json.dumps({"is_error": True, "api_error_status": 529, "result": "overloaded"}), returncode=1))
+    assert not isinstance(err.value, ClaudeUnavailable) and "overloaded" in str(err.value)

@@ -73,8 +73,10 @@ engineering blogs therefore cannot crowd out the few markets and policy sources,
 moves on daily. What the budget does not reach is not marked as seen: it competes again the next day while it is
 still within the 3-day window. A call that fails still counts, so a usage limit cannot turn into a loop.
 
-The run fails (exit 1, a red run in Actions) when no source could be read or when every call failed, for example
-because the token expired; the app then keeps showing yesterday's cards. `memex daily --dry-run` reads the feeds and
+When Claude refuses in a way every later call would share (the token is rejected, 401 or 403, or the usage limit is
+reached, 429), grading stops at that call and the rest waits for the next run. The run fails (exit 1, a red run in
+Actions) when grading stopped this way, when no source could be read or when every call failed; the app then keeps
+showing yesterday's cards. `memex daily --dry-run` reads the feeds and
 runs the free checks, then reports what it would fetch and grade, with no page fetch, no model call and no write.
 Running the job and renewing the token are in [`docs/OPERATIONS.md`](../docs/OPERATIONS.md).
 

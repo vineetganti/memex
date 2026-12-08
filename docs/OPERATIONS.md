@@ -47,8 +47,9 @@ A red run in the Actions tab, and an email from GitHub, mean one of these:
 |---|---|---|
 | `The DATABASE_URL secret is not set` | the secret is missing | add it (see Secrets) |
 | `Claude is not ready: Not logged in` | `CLAUDE_CODE_OAUTH_TOKEN` is missing | add it |
-| `The run failed: ... every grading call failed`, with reasons such as an authentication error | the token expired or was revoked | renew it (below) |
-| the same, with a usage-limit reason | the subscription's usage limit was reached, often by other use the same day | nothing: the next run grades what was missed |
+| `The run failed: grading stopped, 401: Claude rejected the token` (or 403) | the token is wrong (a piece missing, or a line break or space copied with it), expired or revoked. The `Claude: signed in with oauth_token` line above it does not prove the token works: it only shows that the secret is set | renew it (below), copying the token as one line |
+| `The run failed: grading stopped, 429: ... usage limit was reached` | the subscription's usage limit was reached, often by other use the same day | nothing: the next run grades what was missed |
+| `The run failed: ... every grading call failed` | each call failed for its own reason, shown in the `model error` lines above | read those lines; a run that fails this way two days running needs a look on a computer |
 | `The run failed: no source could be read` | the runner had no network, or the feeds library broke | run it again by hand; if it repeats, run `memex daily --dry-run` on a computer |
 
 In each case the app keeps showing the last good day's cards.
@@ -59,7 +60,8 @@ The token from `claude setup-token` lasts one year. Write the date you created i
 **created: (not yet), renew by: (one year later)**.
 
 1. On a computer with Claude Code, signed in to the same account: `claude setup-token`.
-2. Copy the token it prints. It is shown only once.
+2. Copy the token it prints. It is shown only once. It is one long line starting `sk-ant-oat01-`; if the terminal
+   wraps it, paste it into a text editor first and join it back into one line with no spaces.
 3. In GitHub, open the `CLAUDE_CODE_OAUTH_TOKEN` secret, choose **Update**, paste the token and save.
 4. Run **Daily** by hand with "Dry run" unticked, and check that it finishes green.
 5. Update the dates above.

@@ -9,7 +9,7 @@ from memex.db.store import Store
 from memex.ingest import BACKDATED_CALLS, grade_legacy, healthy, run_daily
 from memex.schemas import Document
 from memex.sources.registry import Source
-from memex.summarize.backend import LLMError
+from memex.summarize.backend import ClaudeUnavailable, LLMError
 from tests.test_daily import BODY, NOW, A, B, entry, fake_grade
 
 MKT = Source("m", "Markets", "markets", "rss", "https://m.dev/feed", section="india")
@@ -223,3 +223,27 @@ def test_the_job_summary_holds_no_text_that_could_identify_the_owner(tmp_path):
     summary = job(store, {A.url: [entry("p1", body=BODY)], B.url: []})
     text = str(summary)
     assert "@" not in text and "http" not in text
+
+
+def refused(doc):
+    raise ClaudeUnavailable("claude reported an error (401): Failed to authenticate.", 401)
+
+
+def test_a_rejected_token_stops_grading_at_the_first_call_and_fails_the_run(tmp_path):
+    store = Store(tmp_path / "t.sqlite")
+    feeds = {A.url: [entry("p1"), entry("p2"), entry("old", days_old=30)], B.url: [entry("q1")]}
+    summary = job(store, feeds, grade=refused)
+    assert summary["calls"] == {"legacy": 0, "fresh": 1} and summary["over_budget"] == 2
+    assert summary["stopped"].startswith("401") and not healthy(summary)
+    assert store.db.execute("SELECT ok FROM runs").fetchone()[0] == 0
+    assert not any(store.seen(url_key(f"https://x.dev/{s}")) for s in ("p1", "p2", "q1"))  # all new again tomorrow
+
+
+def test_a_refusal_in_the_legacy_step_skips_the_rest_of_the_grading(tmp_path):
+    store = Store(tmp_path / "t.sqlite")
+    add_pending(store, "l1")
+    add_pending(store, "l2")
+    summary = job(store, {A.url: [entry("p1"), entry("old", days_old=30)], B.url: [entry("q1")]}, grade=refused)
+    assert summary["calls"] == {"legacy": 1} and summary["legacy"]["stopped"] == 401
+    assert summary["sources"]["ok"] == 2 and summary["stopped"] and not healthy(summary)
+    assert len(store.pending_articles(5)) == 2  # both wait for a run with a working token

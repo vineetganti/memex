@@ -40,7 +40,7 @@ from memex.sources.pagepoll import fetch_page_entries
 from memex.sources.registry import FEEDS, READABLE, Source, by_feed
 from memex.sources.rss import FeedEntry, entry_to_document, fetch_entries
 from memex.sources.sitemap import fetch_sitemap_entries, include_prefixes
-from memex.summarize.backend import LLMError
+from memex.summarize.backend import ClaudeUnavailable, LLMError
 from memex.summarize.checks import unverified_numbers
 from memex.summarize.grade import admit, grade_article
 
@@ -86,6 +86,7 @@ class Report:
     llm_errors: list[tuple[str, str]] = field(default_factory=list)
     calls: Counter = field(default_factory=Counter)  # grading calls made (a dry run: that would be made): fresh, backdated
     over_budget: int = 0  # candidates left for a later run because the budget was spent
+    stopped: int = 0  # the HTTP status that stopped grading (a rejected token, the usage limit); 0 when it ran through
     archive_lists: int = 0  # lists of back-dated candidates found
     items: list[FeedItem] = field(default_factory=list)
     seconds: float = 0.0
@@ -266,6 +267,11 @@ def _archive_picks(archive: list[tuple[Source, list[FeedEntry]]], *, store: Pool
         report.calls["backdated"] += 1
         try:
             item = grade(doc)
+        except ClaudeUnavailable as ex:  # every later call would fail the same way
+            report.llm_errors.append((src.id, str(ex)[:300]))
+            report.stopped = ex.status
+            log(f"Stopped grading: {str(ex)[:200]}")
+            return
         except (LLMError, ValidationError) as ex:
             report.llm_errors.append((src.id, str(ex)[:300]))
             continue
@@ -418,6 +424,12 @@ def run_feed(
         report.calls["fresh"] += 1
         try:
             item = grade(doc)
+        except ClaudeUnavailable as ex:  # every later call would fail the same way; nothing is marked seen
+            report.llm_errors.append((src.id, str(ex)[:300]))
+            report.stopped = ex.status
+            report.over_budget = len(candidates) - i
+            log(f"Stopped grading: {str(ex)[:200]}")
+            break
         except (LLMError, ValidationError) as ex:  # not marked seen: graded again next run
             report.llm_errors.append((src.id, str(ex)[:300]))
             continue
@@ -437,7 +449,7 @@ def run_feed(
         report.items.append(FeedItem(item, src, doc.published, unverified))
         log(f"  [{i}/{len(candidates)}] q{item.quality} {src.id:16} {item.title[:70]}")
     report.archive_lists = len(archive)
-    if archive and archive_per_run > 0 and archive_tries > 0:
+    if archive and archive_per_run > 0 and archive_tries > 0 and not report.stopped:
         _archive_picks(archive, store=store, report=report, feed=feed, now=now, per_run=archive_per_run, tries=archive_tries,
                        screen=screen, ensure=ensure, grade=grade, log=log, dry_run=dry_run)
     report.seconds = time.time() - t0

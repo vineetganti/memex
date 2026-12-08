@@ -41,6 +41,26 @@ class LLMError(RuntimeError):
     pass
 
 
+class ClaudeUnavailable(LLMError):
+    """Claude refused for a reason every later call shares: the token was rejected (401, 403) or the subscription's usage
+    limit was reached (429). The daily job stops grading on it instead of spending its budget on calls that will fail."""
+
+    def __init__(self, message: str, status: int):
+        super().__init__(message)
+        self.status = status
+
+
+STOP_STATUSES = {401, 403, 429}
+
+
+def _api_error(result: dict) -> LLMError:
+    """The error in a JSON result: `result` holds Claude Code's own message (for a bad token: "Failed to authenticate.
+    API Error: 401 OAuth access token is invalid.") and `api_error_status` the HTTP status, when there was one."""
+    status = result.get("api_error_status")
+    text = f"claude reported an error ({status or 'no status'}): {_redact(str(result.get('result'))[:300])}"
+    return ClaudeUnavailable(text, status) if status in STOP_STATUSES else LLMError(text)
+
+
 @dataclass
 class LLMResult:
     data: dict
@@ -143,12 +163,18 @@ class ClaudeCliBackend:
                 )
             except subprocess.TimeoutExpired:
                 raise LLMError(f"claude -p timed out after {self.timeout_s}s")
-        if proc.returncode != 0:
+        if proc.returncode != 0:  # an API error still prints the JSON result, with the reason in it
+            try:
+                result = self._parse(proc.stdout)
+            except LLMError:
+                result = {}
+            if isinstance(result, dict) and result.get("is_error"):
+                raise _api_error(result)
             raise LLMError(f"claude -p exited {proc.returncode}: {_redact((proc.stderr or proc.stdout)[:500])}")
 
         result = self._parse(proc.stdout)
         if result.get("is_error"):
-            raise LLMError(f"claude reported an error: {_redact(str(result.get('result'))[:500])}")
+            raise _api_error(result)
         data = result.get("structured_output")
         if data is None:  # docs: a run without valid structured output has no such field
             raise LLMError(f"no structured_output in response; text was: {_redact(str(result.get('result'))[:300])!r}")

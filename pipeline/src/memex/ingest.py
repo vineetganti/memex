@@ -30,7 +30,7 @@ from memex.embeddings import DomainGate, article_text, gate_text
 from memex.schemas import Document, Grade
 from memex.sources import discover
 from memex.sources.article import ensure_full_text
-from memex.summarize.backend import LLMError
+from memex.summarize.backend import ClaudeUnavailable, LLMError
 from memex.summarize.checks import unverified_numbers
 from memex.summarize.grade import admit, grade_article
 
@@ -52,7 +52,8 @@ def grade_legacy(store: PoolStore, *, limit: int, ensure: Callable[[Document], t
     """Grade up to `limit` of the old pipeline's pending articles. Each is fetched again (the text was never stored),
     graded with today's prompt and saved as admitted or rejected with via 'legacy'. One the domain gate stops, or whose
     page is gone or paywalled, is rejected with the reason and not tried again; one that fails for a passing reason
-    (blocked, a network error, a model error) stays pending. Returns counts: calls, admitted, rejected and the reasons."""
+    (blocked, a network error, a model error) stays pending. Returns counts: calls, admitted, rejected and the reasons,
+    and `stopped`, the HTTP status, when Claude refused in a way every later call would share."""
     out: Counter = Counter()
     if limit <= 0:
         return out
@@ -79,6 +80,11 @@ def grade_legacy(store: PoolStore, *, limit: int, ensure: Callable[[Document], t
         out["calls"] += 1
         try:
             item = grade(doc)
+        except ClaudeUnavailable as ex:  # a rejected token or the usage limit: every later call would fail too
+            out["model_errors"] += 1
+            out["stopped"] = ex.status
+            log(f"Stopped grading: {str(ex)[:200]}")
+            return out
         except (LLMError, ValidationError) as ex:
             out["model_errors"] += 1
             log(f"  [legacy] model error: {str(ex)[:200]}")
@@ -90,6 +96,15 @@ def grade_legacy(store: PoolStore, *, limit: int, ensure: Callable[[Document], t
         out["rejected" if reason else "admitted"] += 1
         log(f"  [legacy] q{item.quality} {'rejected (' + reason + ')' if reason else 'admitted'}: {item.title[:70]}")
     return out
+
+
+def stop_reason(status: int) -> str | None:
+    """Why grading stopped, in words for the public log and the `runs` row (docs/OPERATIONS.md has the fixes)."""
+    if not status:
+        return None
+    if status == 429:
+        return "429: the Claude subscription's usage limit was reached"
+    return f"{status}: Claude rejected the token in CLAUDE_CODE_OAUTH_TOKEN"
 
 
 def summarise(report: Report, legacy: Counter, *, dry_run: bool, synced: int, found: list[str],
@@ -109,6 +124,7 @@ def summarise(report: Report, legacy: Counter, *, dry_run: bool, synced: int, fo
         "over_budget": report.over_budget,
         "over_cap": report.over_cap,
         "model_errors": model_errors,
+        "stopped": stop_reason(legacy["stopped"] or report.stopped),
         "sources": {"ok": report.sources_ok, "failed": [sid for sid, _ in report.feed_errors], "synced": synced,
                     "discovered": found, "review": [f"{sid}: {state}" for sid, state, _ in changes]},
         "errors": errors,
@@ -118,10 +134,11 @@ def summarise(report: Report, legacy: Counter, *, dry_run: bool, synced: int, fo
 
 
 def healthy(summary: dict) -> bool:
-    """A run failed when no source could be read, or when every grading call failed (an expired token, a usage limit):
-    the job then exits with an error so the failure is seen, and the app keeps showing yesterday's cards."""
+    """A run failed when no source could be read, when Claude refused in a way that stopped grading (a rejected token,
+    the usage limit), or when every grading call failed: the job then exits with an error so the failure is seen, and
+    the app keeps showing yesterday's cards."""
     calls = sum(summary["calls"].values())
-    return summary["sources"]["ok"] > 0 and not (calls and summary["model_errors"] >= calls)
+    return summary["sources"]["ok"] > 0 and not summary["stopped"] and not (calls and summary["model_errors"] >= calls)
 
 
 def run_daily(store: PoolStore | None = None, *, now: datetime | None = None, dry_run: bool = False, review: bool | None = None,
@@ -138,8 +155,9 @@ def run_daily(store: PoolStore | None = None, *, now: datetime | None = None, dr
     synced = discover.sync_registry(store)
     legacy = grade_legacy(store, limit=min(legacy_calls, BACKDATED_CALLS), dry_run=dry_run, log=log,
                           **{k: feed_kwargs[k] for k in ("ensure", "grade", "embed") if k in feed_kwargs})
-    report = run_feed(ALL, days=DAYS, per_source_cap=PER_SOURCE_CAP, max_docs=MAX_DOCS, max_calls=FRESH_CALLS,
-                      archive_per_run=ARCHIVE_PICKS, archive_tries=BACKDATED_CALLS - legacy["calls"], dry_run=dry_run,
+    stopped = bool(legacy["stopped"])  # then the feeds are still read (their failures are worth knowing), but not graded
+    report = run_feed(ALL, days=DAYS, per_source_cap=PER_SOURCE_CAP, max_docs=MAX_DOCS, max_calls=0 if stopped else FRESH_CALLS,
+                      archive_per_run=ARCHIVE_PICKS, archive_tries=0 if stopped else BACKDATED_CALLS - legacy["calls"], dry_run=dry_run,
                       store=store, now=now, log=log, **feed_kwargs)
     found: list[str] = []
     changes: list[tuple[str, str, str]] = []

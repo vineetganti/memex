@@ -57,6 +57,8 @@ def _daily(args: argparse.Namespace) -> None:
 
         summary = run_daily(open_store(), dry_run=args.dry_run)
         print("\n" + json.dumps(summary, indent=2))
+        if not args.dry_run and summary["stopped"]:
+            sys.exit(f"The run failed: grading stopped, {summary['stopped']} (see docs/OPERATIONS.md, When the run fails).")
         if not args.dry_run and not healthy(summary):
             sys.exit("The run failed: no source could be read, or every grading call failed (see the errors above).")
         return
