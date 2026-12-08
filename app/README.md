@@ -3,7 +3,7 @@
 The iPhone app: Expo (SDK 58), React Native, TypeScript and expo-router. It shows the day's 10 articles picked by the
 pipeline, opens each in a reader, and reports only reading time and scroll depth back.
 
-**Status:** phase 4 is built: sign-in, Today (with the streak, Clear and "Why this?"), the Reader (reading tracker),
+**Status:** phase 4 is built: sign-in, Today (with the streak, Clear and "Why this?"), the Reader (reading tracker, and Memex view: the article in the app's colours),
 Saved (by topic or your own collections), Past days, Settings (theme, daily reminder, what Memex learned, Reset and
 Restore, Delete my data), offline reading, and publishing with EAS Update so the phone needs no computer. The look is described in [`docs/DESIGN.md`](../docs/DESIGN.md).
 
@@ -77,7 +77,7 @@ exp://u.expo.dev/8bcf3b2a-a230-4ddf-8b5a-56e1f56d9016?runtime-version=exposdk%3A
 | [`src/screens/`](src/screens) | screen bodies, kept out of `src/app/` so they can be reused |
 | [`src/components/`](src/components) | `Txt`, `ArticleCard`, `Button`, `Chips`, `Field`, `Sheet`, `Toast` |
 | [`src/theme/`](src/theme) | colour schemes, contrast rules and test, fonts and type scale, `ThemeProvider` |
-| [`src/lib/`](src/lib) | `supabase.ts` (the client), `session.tsx`, `data.ts` (every query), `events.ts` (the reading queue, sent every 30 s and on leaving the app), `streak.ts`, `topics.ts`, `nav.ts`, `prefs.ts` (the theme choice) |
+| [`src/lib/`](src/lib) | `supabase.ts` (the client), `session.tsx`, `data.ts` (every query), `events.ts` (the reading queue, sent every 30 s and on leaving the app), `streak.ts`, `topics.ts`, `nav.ts`, `prefs.ts` (the theme choice), `notify.ts` (the daily reminder), `offline.ts` (kept cards and pages), `readerView.ts` (Memex view) and `readability.vendored.ts` (Mozilla's Readability as a string, made by `npm run vendor-readability`) |
 | [`assets/`](assets) | the icon and splash images |
 
 Imports use `@/` for `src/` (set in [`tsconfig.json`](tsconfig.json)).

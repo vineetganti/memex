@@ -14,7 +14,8 @@
     "test": "jest",
     "typecheck": "tsc --noEmit",
     "doctor": "expo-doctor",
-    "publish-update": "node scripts/publish.mjs"
+    "publish-update": "node scripts/publish.mjs",
+    "vendor-readability": "node scripts/vendor-readability.mjs"
   },
   "jest": {
     "preset": "jest-expo"
@@ -48,10 +49,12 @@
   },
   "devDependencies": {
     "@jest/globals": "^30.5.2",
+    "@mozilla/readability": "^0.6.0",
     "@types/jest": "30.0.0",
     "@types/react": "~19.3.0",
     "jest": "~30.5.2",
     "jest-expo": "~58.0.16",
+    "jsdom": "^26.1.0",
     "typescript": "~6.0.3"
   }
 }

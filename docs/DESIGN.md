@@ -90,6 +90,14 @@ Type) up to `MAX_SCALE` (1.8×), the largest at which a card still fits.
 | [`Sheet`](../app/src/components/Sheet.tsx) | a sheet that slides up: "Why this?", a save's collections, renaming |
 | [`Toast`](../app/src/components/Toast.tsx) | a short message with one action, gone after 5 s ("Cleared 7 cards · Undo"); `paper` text on `strong` |
 
+**Memex view** ([`lib/readerView.ts`](../app/src/lib/readerView.ts)) lays an article out in the current scheme inside the
+Reader: `paper` background, `ink` text at 19 px with 1.6 line height in a column of at most 40 rem, `strong` headings,
+`accent` links and quote rules, `card` code blocks with a `rule` border, and the source's name in a small mono line
+above the title. The page's own fonts and colours are dropped; system fonts stand in for the app's (a WebView cannot
+use the app's loaded fonts). A footer credits the site. The Aa button in the Reader's toolbar switches to the
+original page, and the choice is kept per site. Pages it cannot lay out (less than 800 characters of article text)
+stay as they are, with a note.
+
 The [Theme preview](../app/src/screens/ThemePreview.tsx) draws all of them in the current scheme. It was the design
 checkpoint and opens from Settings → Look. The tab bar uses `card` with `accent` for the current tab and `muted` for the
 rest; icons are Ionicons from `@expo/vector-icons`.
