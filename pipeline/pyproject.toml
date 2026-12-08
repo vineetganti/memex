@@ -13,6 +13,7 @@ dependencies = [
   "psycopg[binary]>=3.2",
   "fastembed>=0.9",  # the local embedding model for the domain gate and near-duplicates (embeddings.py)
   "numpy",
+  "tzdata",  # time zones for the reader's local day (rank/engagement.py); Windows has no system copy
 ]
 
 [project.optional-dependencies]

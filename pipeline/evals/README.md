@@ -1,7 +1,7 @@
 # Evals
 
-Two evals, each run by hand and recorded here: which Claude model grades the pool, and the thresholds of the free checks
-that run before grading.
+Three evals, each run by hand and recorded here: which Claude model grades the pool, the thresholds of the free checks
+that run before grading, and whether the taste profile ranks what the owner liked above what they skipped.
 
 ## Model choice: which Claude model grades the pool
 
@@ -141,3 +141,34 @@ python -I evals/domain_gate.py label            # about 15 Haiku calls; resumes 
 python -I evals/domain_gate.py report --show    # the table above, and the headlines the gate gets wrong
 python -I evals/domain_gate.py pairs            # the most alike titles
 ```
+
+## Taste check: does the profile rank liked articles above skipped ones?
+
+[`taste_check.py`](taste_check.py) tests the taste profile (`src/memex/rank/taste.py`) before any reading exists, on
+the 94 ratings from the old pipeline. In 5-fold cross-validation, a profile is built from four fifths of the ratings,
+the way day one's seed is (top +1, good +0.5, skip -0.5), and scores the fifth it has not seen with the ranker's
+personal terms: closeness to the interest and avoid points, and the counters' means (the ranker draws from them at
+random instead). Quality and freshness are left out, since they are not taste. The split is shuffled 20 times.
+
+**Bar, set in the plan:** AUC of at least 0.70 for good + top against skip.
+
+### Results (2026-12-08)
+
+94 rated articles (23 top, 37 good, 34 skip). Vectors are title vectors, which all 94 have; only 20 had been graded
+again by then, so most have no topics or category, and the counters that carry the signal are mostly the source's.
+
+| Terms | Mean AUC | Lowest | Highest |
+|---|---|---|---|
+| vectors: interest points minus the avoid point | 0.654 | 0.610 | 0.705 |
+| counters: topic, category, length, source | 0.762 | 0.738 | 0.788 |
+| both, with the ranker's weights | **0.795** | 0.767 | 0.824 |
+
+The profile passes the bar. The ratings were made on the old pipeline's lists, where the source was visible and the
+sources were few, so part of what the source counter learns here is which feeds the owner trusted. Reading in the app
+replaces the seed within about two weeks (a 7-day half-life), and the check is worth running again in phase 5 with
+title-and-summary vectors and topics for every rated article.
+
+### Running it again
+
+From `pipeline/`, with `DATABASE_URL` in `.env`: `python -I evals/taste_check.py`. It reads the pool, writes nothing
+and prints only numbers.
