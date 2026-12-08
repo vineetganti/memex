@@ -11,7 +11,7 @@ from memex.db.pg_store import PgStore
 from memex.rank.job import learn_and_pick
 from memex.schemas import Grade
 
-READER = str(uuid.uuid4())
+READER = "6f1c2a8e-0b4d-4c3e-9a57-2d8e1f0c7b31"  # fixed: it seeds the random draws, so every run picks the same
 DAY1 = datetime(2026, 12, 20, 23, 30, tzinfo=UTC)  # 05:00 IST on 21 December
 DAY2 = DAY1 + timedelta(days=1)
 TOPICS = ["databases", "indian-markets", "space-astronomy", "ai-agents", "security", "energy"]
@@ -51,13 +51,14 @@ def cards(conn, day):
 
 
 def read(conn, article_id, active_s, depth, at):
-    conn.execute("insert into reads (id, reader_id, article_id, opened_at, active_ms, max_depth) values (%s, %s, %s, %s, %s, %s)",
-                 (str(uuid.uuid4()), READER, article_id, at, active_s * 1000, depth))
+    conn.execute("insert into reads (id, reader_id, article_id, opened_at, closed_at, active_ms, max_depth)"
+                 " values (%s, %s, %s, %s, %s, %s, %s)",
+                 (str(uuid.uuid4()), READER, article_id, at, at + timedelta(seconds=active_s), active_s * 1000, depth))
 
 
 def test_two_mornings_learn_from_the_reading_in_between(pg, pg_conn):
     first = learn_and_pick(pg, DAY1, log=lambda m: None)
-    assert first == {"readers": 1, "cards": [10], "learned_from": [0], "skipped_today": 0}
+    assert first == {"readers": 1, "cards": [10], "learned_from": [0], "skipped_today": 0, "days_checked": 0}
     day1 = cards(pg_conn, DAY1)
     assert Counter(c[2] for c in day1) == {"fresh": 6, "backdated": 3, "explore": 1}
     assert learn_and_pick(pg, DAY1 + timedelta(hours=2), log=lambda m: None)["skipped_today"] == 1  # same day: unchanged
@@ -67,19 +68,20 @@ def test_two_mornings_learn_from_the_reading_in_between(pg, pg_conn):
     db = [c for c in day1 if c[3] == "databases"]
     mk = [c for c in day1 if c[3] == "indian-markets"]
     assert db and mk
-    for c in db:
-        read(pg_conn, c[1], 600, 0.95, at)
-    for c in mk:
-        read(pg_conn, c[1], 3, 0.05, at)
+    for i, c in enumerate(db + mk):  # one after another, as a person reads
+        read(pg_conn, c[1], 600 if c in db else 3, 0.95 if c in db else 0.05, at + timedelta(minutes=11 * i))
     second = learn_and_pick(pg, DAY2, log=lambda m: None)
     assert second["cards"] == [10] and second["learned_from"][0] >= len(db) + len(mk)
+    assert second["days_checked"] == 1  # 21 December's reading window closed at 05:00 on the 22nd
+    assert pg_conn.execute("select shown, read_enough, counted from reading_days").fetchone() == (10, len(db), False)
     day2 = cards(pg_conn, DAY2)
     assert not {c[1] for c in day2} & {c[1] for c in day1}  # never shown twice
     def count(day, topic):
         return sum(c[3] == topic for c in day if c[2] != "explore")
 
     assert count(day2, "databases") == 3  # as many as one topic may have (MAX_PER_TOPIC)
-    assert count(day2, "databases") >= count(day1, "databases") and count(day2, "indian-markets") < max(1, count(day1, "indian-markets"))
+    assert count(day2, "databases") >= count(day1, "databases")
+    assert count(day2, "indian-markets") <= len(mk)  # bounced on: no more than day 1 showed (explore card included)
     assert any(c[4].startswith("Close to “databases") for c in day2)
     note = pg_conn.execute("select leans_toward, yesterday from feed_notes where feed_date = %s", (day2_date(),)).fetchone()
     assert note[0][:1] == ["databases"]

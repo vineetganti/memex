@@ -11,8 +11,9 @@ from datetime import date, datetime
 import numpy as np
 
 from memex.db.pg_store import PgStore
-from memex.rank.engagement import Clear, Engagement, Read
+from memex.rank.engagement import Clear, Engagement, Read, Save
 from memex.rank.feed import Card, Pool
+from memex.rank.streak import Day, Opening
 from memex.rank.taste import Profile
 
 ARTICLE_FIELDS = "a.id, a.title, a.source_id, a.topics, a.domain, a.category, a.quality, a.published_at, a.graded_at, a.word_count"
@@ -69,6 +70,11 @@ class ReaderTables:
             " where reader_id = %s and (%s::timestamptz is null or opened_at >= %s) order by opened_at",
             (reader_id, since, since)).fetchall()]
 
+    def saves(self, reader_id: str, since: datetime | None) -> list[Save]:
+        return [Save(*r) for r in self._exec(
+            "select article_id, saved_at from saves where reader_id = %s and (%s::timestamptz is null or saved_at >= %s)",
+            (reader_id, since, since)).fetchall()]
+
     def clears(self, reader_id: str, since: datetime | None) -> list[Clear]:
         return [Clear(*r) for r in self._exec(
             "select feed_date, cleared_at from clears where reader_id = %s and not undone"
@@ -123,6 +129,19 @@ class ReaderTables:
             cur.execute("insert into feed_notes (reader_id, feed_date, leans_toward, yesterday) values (%s, %s, %s, %s::jsonb)"
                         " on conflict (reader_id, feed_date) do update set leans_toward = excluded.leans_toward,"
                         " yesterday = excluded.yesterday", (reader_id, feed_date, leans, _json(yesterday)))
+
+    def openings(self, reader_id: str) -> list[Opening]:
+        """Every reading, with its end as the server knows it: closed_at, else the last time the phone reported it."""
+        return [Opening(*r) for r in self._exec(
+            "select article_id, opened_at, greatest(coalesce(closed_at, last_seen_at), opened_at), active_ms, max_depth from reads"
+            " where reader_id = %s order by opened_at", (reader_id,)).fetchall()]
+
+    def save_days(self, reader_id: str, rows: list[Day]) -> None:
+        with self.store._lock, self.store.conn.transaction(), self.store.conn.cursor() as cur:
+            cur.executemany("insert into reading_days (reader_id, feed_date, shown, read_enough, counted) values"
+                            " (%s, %s, %s, %s, %s) on conflict (reader_id, feed_date) do update set shown = excluded.shown,"
+                            " read_enough = excluded.read_enough, counted = excluded.counted, computed_at = now()",
+                            [(reader_id, d.feed_date, d.shown, d.read_enough, d.counted) for d in rows])
 
     def drop_old_snapshots(self) -> int:
         return self._exec("delete from taste_snapshots where taken_at < now() - interval '7 days'").rowcount

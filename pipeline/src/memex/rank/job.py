@@ -1,10 +1,12 @@
 """The daily job's last step, once the pool is graded: for each reader, learn from what they did with their cards and
 pick today's.
 
-1. Engagement: every card ever shown, scored from the reads and clears since taste_reset_at (engagement.py).
+1. Engagement: every card ever shown, scored from the reads, saves and clears since taste_reset_at (engagement.py).
 2. Taste: the profile built again from those scores, plus the old pipeline's ratings while use_seed is on (taste.py).
    Both are stored, replacing yesterday's.
-3. Today's cards (feed.py), unless the reader already has cards for today (a second run on the same day changes
+3. The reading streak's final days (streak.py), worked out again for the last week, whatever taste_reset_at says:
+   the streak is about reading, not about the profile.
+4. Today's cards (feed.py), unless the reader already has cards for today (a second run on the same day changes
    nothing), with the header note: the topics today leans toward and yesterday's counts.
 
 Today is the reader's local date (readers.tz). The random draws are seeded by the reader and the date, so a run that is
@@ -19,7 +21,7 @@ import numpy as np
 
 from memex.db.pg_store import PgStore
 from memex.db.readers import Reader, ReaderTables
-from memex.rank import feed, taste
+from memex.rank import feed, streak, taste
 from memex.rank.engagement import Engagement, Shown, engagement
 
 LIKED_E = 0.6  # a read at least this good can be named in "Close to ..."
@@ -37,7 +39,7 @@ def learn(tables: ReaderTables, reader: Reader, now: datetime, seed: list | None
     by_id = {r["id"]: r for r in shown}
     scored = engagement([Shown(r["id"], r["feed_date"], r["position"], r["word_count"]) for r in shown],
                         tables.reads(reader.id, reader.taste_reset_at), tables.clears(reader.id, reader.taste_reset_at),
-                        reader.tz)
+                        reader.tz, tables.saves(reader.id, reader.taste_reset_at))
     signals = [taste.Signal(a, g.e, g.at, by_id[a]["vec"], taste.features(by_id[a], by_id[a]["slot"]))
                for a, g in scored.items()]
     if reader.use_seed:
@@ -50,14 +52,14 @@ def learn(tables: ReaderTables, reader: Reader, now: datetime, seed: list | None
 def _yesterday(shown: list[dict], scored: dict[int, Engagement], day) -> dict:
     cards = [r for r in shown if r["feed_date"] == day]
     bands = Counter(scored[r["id"]].parts.get("band") for r in cards if r["id"] in scored)
-    opened = sum(n for band, n in bands.items() if band not in ("passed_over", "cleared"))
+    opened = sum(n for band, n in bands.items() if band not in ("passed_over", "cleared", "saved"))
     return {"shown": len(cards), "opened": opened, "finished": bands.get("finished", 0), "cleared": bands.get("cleared", 0)}
 
 
 def learn_and_pick(store: PgStore, now: datetime, log: Callable[[str], None] = print) -> dict:
     tables = ReaderTables(store)
     readers = tables.readers()
-    out = {"readers": len(readers), "cards": [], "learned_from": [], "skipped_today": 0}
+    out = {"readers": len(readers), "cards": [], "learned_from": [], "skipped_today": 0, "days_checked": 0}
     if not readers:
         return out
     names = tables.source_names()
@@ -66,6 +68,10 @@ def learn_and_pick(store: PgStore, now: datetime, log: Callable[[str], None] = p
         today = now.astimezone(ZoneInfo(reader.tz)).date()
         profile, by_id, shown, scored = learn(tables, reader, now, seed)
         out["learned_from"].append(len(scored))
+        days = streak.days([Shown(r["id"], r["feed_date"], r["position"], r["word_count"]) for r in shown],
+                           tables.openings(reader.id), reader.tz, now, since=today - timedelta(days=streak.RECHECK_DAYS))
+        tables.save_days(reader.id, days)
+        out["days_checked"] += len(days)
         if tables.has_feed(reader.id, today):
             out["skipped_today"] += 1
             continue

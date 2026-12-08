@@ -14,7 +14,8 @@ os.environ["DATABASE_URL"] = ""
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 TEST_DB = "memex_test"  # the Postgres tests only ever write here, never to the database named in TEST_DATABASE_URL
 POOL_TABLES = ("articles, seen_urls, page_state, http_validators, legacy_ratings, sources, runs, auth.users, readers, feed_items,"
-               " feed_notes, clears, impressions, reads, engagement, taste_points, taste_arms, taste_snapshots")
+               " feed_notes, clears, impressions, reads, saves, reading_days, engagement, taste_points, taste_arms,"
+               " taste_snapshots")
 
 # What Supabase provides and the migrations rely on, for a plain Postgres test server: the app's roles, Auth's users
 # table and auth.uid(), defined as Supabase defines it (the user id from the request's JWT, set per transaction).

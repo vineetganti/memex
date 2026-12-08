@@ -36,6 +36,7 @@ app is in the background. It also records the furthest point you reached on the 
 | `c` 0.4–0.75 (read) | +0.6 |
 | `c` 0.75 or more (read to the end) | +1.0 |
 | Opened again on a later day, saved, shared | +0.3 each, the score at most 1.0 |
+| Not opened, but saved from the card | +0.3 (never counted as passed over or cleared) |
 | Not opened, but shown above a card you opened | −0.1 |
 | Not opened, then cleared | −0.1 |
 | Not opened, below the last card you opened | no signal (you may never have seen it) |
@@ -113,6 +114,36 @@ The explore card says "Something different: …". The reason also keeps the scor
 **The header.** `feed_notes` holds the topics today's cards share with your good reads of the last 3 days ("Today
 leans toward databases, space"), and yesterday's counts: shown, opened, finished, cleared.
 
+Saves live in their own table, `saves`, so a save from the card counts without an opening. Unsaving removes the row,
+and the bonus with it the next morning. The collections you file saves in only sort the Saved list; they teach nothing.
+
+## The reading streak
+
+A feed day counts towards the streak when **every** card on it reached the "read" band: completion `c` of at least 0.4,
+with at least 10 s of reading ([`rank/streak.py`](../pipeline/src/memex/rank/streak.py)). On a day the pool was thin,
+"every card" means every card shown. Only reading counts. The save, share and reopen bonuses do not, and a cleared card
+was never read, so a day with one cannot count.
+
+- **The window.** Reading for a day counts until 05:00 the next morning, local time. The morning job then stores the
+  day in `reading_days` (cards shown, cards read enough, counted or not). It works out the last 7 final days again each
+  morning, so reading the phone sent late, after being offline, still counts.
+- **The streak** is the number of counted days in a row up to the latest final day. Days without cards (a failed run)
+  are skipped: they neither count nor break it. Reset and Restore do not touch it: it is about reading, not taste.
+- **What keeps it honest:**
+  - `c = min(t, d)` needs time and scrolling together. A phone left open stops at 45 s idle, and a flick to the bottom
+    has no time behind it.
+  - The database checks every reading the app sends (`check_read`, in
+    [`20261208180000_streak.sql`](../supabase/migrations/20261208180000_streak.sql)). It refuses a reading of an article
+    that was never on your cards, one that starts before its card existed or in the future, more active time than has
+    passed since it opened by the server's clock, time or depth that goes down, and any change once it is closed.
+  - The job credits a reading no more active time than the wall-clock time it spans. Readings that overlap share that
+    time, so ten articles "read" at once count as one.
+  - `reading_days` is written only by the job. The app can read it but not change it.
+
+  The checks use the server's clock and the times the phone reports. Someone with the account's sign-in and their own
+  client could still send a made-up but self-consistent timeline. For a personal app that is the line: every shortcut
+  through the app itself is closed.
+
 ## Clear, Reset and Restore
 
 - **Clear today's cards** (the app writes a row in `clears`). It hides the cards you have not opened. Undo within 5 s
@@ -142,7 +173,9 @@ reading. Phase 5 tunes them on two weeks of real use.
 | Reading speed | `WORDS_PER_MINUTE` | `rank/engagement.py` | 230 | 180–300 |
 | A bounce | `BOUNCE_MS` | `rank/engagement.py` | 10 s | 5–20 s |
 | Where the end is | `END_DEPTH` | `rank/engagement.py` | 0.8 | 0.6–0.95 |
-| Score bands | `BANDS`, `FINISHED`, `BOUNCE`, `BONUS`, `PASSED_OVER`, `CLEARED` | `rank/engagement.py` | the table above | keep them in order, between −1 and 1 |
+| Score bands | `BANDS`, `FINISHED`, `BOUNCE`, `BONUS`, `PASSED_OVER`, `CLEARED`, `SAVED_UNREAD` | `rank/engagement.py` | the table above | keep them in order, between −1 and 1 |
+| What a streak day needs | `STREAK_MIN_C` | `rank/streak.py` | 0.4 (the "read" band) | 0.15–0.75 |
+| When a day's reading closes | `DAY_ENDS` | `rank/streak.py` | 05:00 the next morning | before the daily job, 05:00 IST |
 | How long tastes last | `HALF_LIFE_DAYS` | `rank/taste.py` | 30 | 14–90 |
 | How long the old ratings last | `SEED_HALF_LIFE_DAYS` | `rank/taste.py` | 7 | 3–14 |
 | "Right now" | `FOCUS_DAYS` | `rank/taste.py` | 3 | 1–7 |
@@ -166,5 +199,7 @@ reading. Phase 5 tunes them on two weeks of real use.
 - **The whole morning step on Postgres** ([`tests/test_rank_job.py`](../pipeline/tests/test_rank_job.py)): two
   mornings with reading in between, a second run on the same day, Clear, Reset, and the seed.
 - **The reader tables' security** ([`tests/test_reader_tables.py`](../pipeline/tests/test_reader_tables.py)): each
-  signed-in user reaches only their own rows, and only the columns the app may change. Reset and Restore are tested
-  there too.
+  signed-in user reaches only their own rows, and only the columns the app may change. Reset and Restore, saves and
+  collections, Delete my data, and the readings the database refuses are tested there too.
+- **The streak** ([`tests/test_streak.py`](../pipeline/tests/test_streak.py)): nine of ten, a skim or a flick does not
+  count; ten articles claimed at once count as one; the 05:00 window; thin days and days without cards.

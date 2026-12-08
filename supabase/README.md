@@ -10,6 +10,8 @@ applied in name order, each once.
 | [`20261208140000_sources.sql`](migrations/20261208140000_sources.sql) | the `sources` table: the registry's sources and the feeds discovery finds, each with a state (active, probation, dormant, blocked) |
 | [`20261208150000_runs.sql`](migrations/20261208150000_runs.sql) | one row per daily run: when, whether it finished, and what it used (counts only); the app's "Updated" line reads it |
 | [`20261208160000_reader.sql`](migrations/20261208160000_reader.sql) | the reader's side: a `readers` row per Auth user (made by a trigger), the day's cards (`feed_items`, `feed_notes`), what the app records (`reads`, `impressions`, `clears`), what the job learns (`engagement`, `taste_points`, `taste_arms`, `taste_snapshots`), the functions `reset_taste` and `restore_taste`, and each article's `word_count`. Each table's policies let a signed-in user reach only their own rows |
+| [`20261208170000_app.sql`](migrations/20261208170000_app.sql) | what the app reads beyond its own rows: the articles on the reader's cards (some columns only), source names and when runs finished; `saves`, with an optional collection per save; `delete_my_data()`; and the pool tables' leftover privileges revoked |
+| [`20261208180000_streak.sql`](migrations/20261208180000_streak.sql) | the reading streak: `check_read`, a trigger that refuses impossible readings from the app, with server-time stamps on `reads`; and `reading_days`, written by the job, read by the app |
 
 ## Applying them
 

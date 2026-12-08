@@ -9,6 +9,7 @@ from memex.rank import taste
 from memex.rank.engagement import (
     Clear,
     Read,
+    Save,
     Shown,
     completion,
     engagement,
@@ -28,8 +29,8 @@ def read(article_id, active_s, depth, at=MORNING, **kw):
     return Read(article_id, at, int(active_s * 1000), depth, **kw)
 
 
-def scores(shown, reads, clears=()):
-    return {a: round(g.e, 2) for a, g in engagement(shown, reads, list(clears)).items()}
+def scores(shown, reads, clears=(), saves=()):
+    return {a: round(g.e, 2) for a, g in engagement(shown, reads, list(clears), saves=list(saves)).items()}
 
 
 # ---- the score table -------------------------------------------------------------------------------------------------
@@ -77,6 +78,16 @@ def test_a_day_without_opening_the_app_says_nothing_and_clearing_counts_against_
     assert scores(shown, []) == {}
     got = scores(shown, [read(3, 600, 1.0, at=MORNING + timedelta(days=1))], [Clear(day2, MORNING + timedelta(days=1, hours=1))])
     assert got == {3: 1.0, 4: -0.1}  # cleared without opening; day 1 still says nothing
+
+
+def test_a_save_adds_the_bonus_and_a_card_saved_unopened_counts_for_itself_not_against():
+    saved = [Save(2, MORNING), Save(5, MORNING)]
+    shown = [card(i, i) for i in range(1, 6)]
+    got = scores(shown, [read(2, 150, 0.5), read(4, 600, 1.0)], saves=saved)
+    assert got == {1: -0.1, 2: 0.5, 3: -0.1, 4: 1.0, 5: 0.3}  # 2: skimmed + saved; 5: saved from the card, below
+    cleared = [Clear(DAY, MORNING + timedelta(hours=1))]
+    assert scores(shown, [], cleared, saved)[5] == 0.3  # a saved card is not counted as cleared
+    assert scores([card(1, 1)], [read(1, 150, 0.5, saved=True)], saves=[Save(1, MORNING)]) == {1: 0.5}  # counted once
 
 
 def test_completion_is_the_smaller_of_time_and_depth():

@@ -1,7 +1,7 @@
 """What one shown card's reading was worth: a score e from -0.5 to 1.0, from what the app recorded.
 
 The app records each opening of an article (reads: active time, which pauses after 45 s without a touch or a scroll and
-while the app is in the background, and the furthest point reached on the page), and each Clear. From those:
+while the app is in the background, and the furthest point reached on the page), each save and each Clear. From those:
 
 - expected time T = words / 230 a minute, kept between 30 s and 20 min (DEFAULT_WORDS when the count is unknown)
 - time share t = active time / T, at most 1; depth d = furthest point / 0.8 (80% down counts as the end), at most 1
@@ -15,6 +15,7 @@ while the app is in the background, and the furthest point reached on the page),
 | c 0.4-0.75                                     | +0.6 (read)        |
 | c >= 0.75                                      | +1.0 (to the end)  |
 | opened again on a later day, saved, shared     | +0.3 each, e at most 1.0 |
+| not opened, but saved from the card            | +0.3 (saved)       |
 | not opened, shown above a card that was opened | -0.1 (passed over) |
 | not opened, then cleared                       | -0.1               |
 | not opened, below the last card opened         | no signal          |
@@ -23,6 +24,7 @@ while the app is in the background, and the furthest point reached on the page),
 Every number is a module constant, tuned in phase 5. Called by the daily job before taste.py; pure, so the tests and the
 simulations need no database."""
 from collections import defaultdict
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, time
 from zoneinfo import ZoneInfo
@@ -38,6 +40,7 @@ BOUNCE = -0.5
 BONUS = 0.3
 PASSED_OVER = -0.1
 CLEARED = -0.1
+SAVED_UNREAD = BONUS  # saved from the card, not opened (yet)
 
 
 @dataclass(frozen=True)
@@ -58,6 +61,13 @@ class Read:
     max_depth: float
     saved: bool = False
     shared: bool = False
+
+
+@dataclass(frozen=True)
+class Save:
+    """An article in the reader's Saved list (the saves table), from a card or from the reader's toolbar."""
+    article_id: int
+    saved_at: datetime
 
 
 @dataclass(frozen=True)
@@ -84,8 +94,9 @@ def completion(active_ms: int, max_depth: float, words: int | None) -> tuple[flo
     return min(t, d), t, d
 
 
-def score_reads(reads: list[Read], words: int | None, tz: ZoneInfo) -> Engagement:
-    """One article's openings, taken together: their active time adds up and the deepest point counts."""
+def score_reads(reads: list[Read], words: int | None, tz: ZoneInfo, saved: bool = False) -> Engagement:
+    """One article's openings, taken together: their active time adds up and the deepest point counts. saved: the
+    article is in the Saved list (a save made in the reader also sets Read.saved)."""
     first = min(reads, key=lambda r: r.opened_at)
     active = sum(r.active_ms for r in reads)
     c, t, d = completion(active, max(r.max_depth for r in reads), words)
@@ -95,17 +106,20 @@ def score_reads(reads: list[Read], words: int | None, tz: ZoneInfo) -> Engagemen
     else:
         e, parts["band"] = next(((score, name) for below, score, name in BANDS if c < below), FINISHED)
     days = {r.opened_at.astimezone(tz).date() for r in reads}
-    bonuses = [name for name, hit in (("reopened", len(days) > 1), ("saved", any(r.saved for r in reads)),
+    bonuses = [name for name, hit in (("reopened", len(days) > 1), ("saved", saved or any(r.saved for r in reads)),
                                       ("shared", any(r.shared for r in reads))) if hit]
     if bonuses:
         parts["bonus"] = bonuses
     return Engagement(min(1.0, e + BONUS * len(bonuses)), first.opened_at, parts)
 
 
-def engagement(shown: list[Shown], reads: list[Read], clears: list[Clear], tz: str = "Asia/Kolkata") -> dict[int, Engagement]:
-    """Scores for the shown cards that carry a signal, by article id. Pass only the reads and clears to learn from (the
-    ones after taste_reset_at): a card with nothing to learn from is left out, never scored zero."""
+def engagement(shown: list[Shown], reads: list[Read], clears: list[Clear], tz: str = "Asia/Kolkata",
+               saves: Sequence[Save] = ()) -> dict[int, Engagement]:
+    """Scores for the shown cards that carry a signal, by article id. Pass only the reads, clears and saves to learn
+    from (the ones after taste_reset_at): a card with nothing to learn from is left out, never scored zero. A saved card
+    is never counted as passed over or cleared: saving it was a choice."""
     zone = ZoneInfo(tz)
+    saved = {s.article_id: s.saved_at for s in saves}
     by_article: dict[int, list[Read]] = defaultdict(list)
     for r in reads:
         by_article[r.article_id].append(r)
@@ -120,7 +134,9 @@ def engagement(shown: list[Shown], reads: list[Read], clears: list[Clear], tz: s
         cleared = [c.cleared_at for c in clears if c.feed_date == day]
         for s in cards:
             if s.article_id in by_article:
-                out[s.article_id] = score_reads(by_article[s.article_id], s.word_count, zone)
+                out[s.article_id] = score_reads(by_article[s.article_id], s.word_count, zone, s.article_id in saved)
+            elif s.article_id in saved:
+                out[s.article_id] = Engagement(SAVED_UNREAD, saved[s.article_id], {"band": "saved"})
             elif cleared:
                 out[s.article_id] = Engagement(CLEARED, min(cleared), {"band": "cleared"})
             elif s.position < lowest_opened:
