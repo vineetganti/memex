@@ -11,7 +11,9 @@ about 4 seconds for each Claude call, at most 60 calls. What one run does, step 
 [`pipeline/README.md`](../pipeline/README.md#the-daily-job).
 
 Each run adds one row to the `runs` table in Supabase: `ok`, and a `summary` holding the calls made, the articles
-admitted and the sources that failed. The app's "Updated 05:31" line comes from the newest row with `ok = true`.
+admitted and the sources that failed, each with the error's type and HTTP status (`HTTPStatusError 403` means the site
+refuses the request, often because it blocks GitHub's servers; `ReadTimeout` means it was slow). A source that fails
+with a 403 run after run is parked in `pipeline/src/memex/sources/registry.py`, never worked around. The app's "Updated 05:31" line comes from the newest row with `ok = true`.
 
 ## Secrets
 
@@ -59,7 +61,8 @@ In each case the app keeps showing the last good day's cards.
 ## Renewing the Claude token
 
 The token from `claude setup-token` lasts one year. Write the date you created it here:
-**created: (not yet), renew by: (one year later)**.
+**created: 8 December 2026, expires: about 8 December 2027, renew by: 24 November 2027** (two weeks early, so a
+missed day is not the first sign).
 
 1. On a computer with Claude Code, signed in to the same account: `claude setup-token`.
 2. Copy the token it prints. It is shown only once. It is one long line starting `sk-ant-oat01-`; if the terminal

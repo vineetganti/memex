@@ -16,6 +16,7 @@ A dry run fetches the feeds and runs the free checks, then reports what it would
 article page, calls no model and writes nothing (daily.ReadOnlyStore).
 
 Called by: cli.py (`memex daily`). Tests: tests/test_ingest.py."""
+import re
 from collections import Counter
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta, timezone
@@ -98,6 +99,13 @@ def grade_legacy(store: PoolStore, *, limit: int, ensure: Callable[[Document], t
     return out
 
 
+def short_reason(error: str) -> str:
+    """A feed error cut to its type and HTTP status ('HTTPStatusError 403', 'ReadTimeout'): enough to tell a site that
+    blocks GitHub's runners from one that was slow, with no URL in the public log."""
+    status = re.search(r"'(\d{3})\b", error)
+    return error.split(":", 1)[0] + (f" {status.group(1)}" if status else "")
+
+
 def stop_reason(status: int) -> str | None:
     """Why grading stopped, in words for the public log and the `runs` row (docs/OPERATIONS.md has the fixes)."""
     if not status:
@@ -125,7 +133,7 @@ def summarise(report: Report, legacy: Counter, *, dry_run: bool, synced: int, fo
         "over_cap": report.over_cap,
         "model_errors": model_errors,
         "stopped": stop_reason(legacy["stopped"] or report.stopped),
-        "sources": {"ok": report.sources_ok, "failed": [sid for sid, _ in report.feed_errors], "synced": synced,
+        "sources": {"ok": report.sources_ok, "failed": {sid: short_reason(why) for sid, why in report.feed_errors}, "synced": synced,
                     "discovered": found, "review": [f"{sid}: {state}" for sid, state, _ in changes]},
         "errors": errors,
         "seconds": round(report.seconds),

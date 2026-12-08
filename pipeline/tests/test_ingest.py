@@ -247,3 +247,10 @@ def test_a_refusal_in_the_legacy_step_skips_the_rest_of_the_grading(tmp_path):
     assert summary["calls"] == {"legacy": 1} and summary["legacy"]["stopped"] == 401
     assert summary["sources"]["ok"] == 2 and summary["stopped"] and not healthy(summary)
     assert len(store.pending_articles(5)) == 2  # both wait for a run with a working token
+
+
+def test_a_failed_source_is_kept_with_its_error_type_and_status_and_no_url():
+    from memex.ingest import short_reason
+
+    assert short_reason("HTTPStatusError: Client error '403 Forbidden' for url 'https://x.dev/feed'") == "HTTPStatusError 403"
+    assert short_reason("ReadTimeout: The read operation timed out") == "ReadTimeout"
