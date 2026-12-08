@@ -39,6 +39,11 @@ export function cached(id: number): Item | undefined {
   return articles.get(id);
 }
 
+/** Put cards loaded from the offline copy (lib/offline.ts) where the Reader looks for them. */
+export function remember(items: Item[]) {
+  for (const item of items) articles.set(item.id, item);
+}
+
 function must<T>(result: { data: T | null; error: { message: string } | null }): T {
   if (result.error) throw new Error(result.error.message);
   return result.data as T;
@@ -263,4 +268,14 @@ export async function restoreTaste(snapshotId: number): Promise<void> {
 
 export async function deleteMyData(): Promise<void> {
   must(await supabase.rpc("delete_my_data"));
+}
+
+/** The reminder time kept on the server (readers.notify_at), as "HH:MM". */
+export async function loadNotifyAt(): Promise<string> {
+  const row = must(await supabase.from("readers").select("notify_at").single()) as { notify_at: string };
+  return row.notify_at.slice(0, 5);
+}
+
+export async function setNotifyAt(time: string): Promise<void> {
+  must(await supabase.from("readers").update({ notify_at: time }).not("id", "is", null));
 }

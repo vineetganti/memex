@@ -2,7 +2,8 @@
 // one reading (a row in reads, sent by lib/events.ts): active time, which pauses after 45 s without a scroll or a touch,
 // while the app is in the background and while a link has taken you off the article; and the furthest point reached on
 // the article's own page. The script put into the page reports only scroll position and touches, never its content.
-// Safari View Controller is not used because it hides scroll and time from the app.
+// Safari View Controller is not used because it hides scroll and time from the app. When the page cannot load (offline),
+// the copy kept by lib/offline.ts opens instead, and the reading is recorded the same way.
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useRef, useState } from "react";
@@ -15,6 +16,7 @@ import { Button } from "@/components/Button";
 import { Txt } from "@/components/Txt";
 import { type Item, loadArticle, setSaved } from "@/lib/data";
 import { flush, newId, noteDepth, record } from "@/lib/events";
+import { keptPage } from "@/lib/offline";
 import { useTheme } from "@/theme/ThemeProvider";
 import { SPACE, TAP } from "@/theme/type";
 
@@ -66,6 +68,7 @@ export default function Reader() {
   const [depth, setDepth] = useState(0);
   const [saved, setSavedState] = useState(false);
   const [away, setAway] = useState(false);
+  const [offlineHtml, setOfflineHtml] = useState<string | null>(null);
   const web = useRef<WebViewHandle>(null);
 
   const reading = useRef({ id: newId(), opened_at: new Date().toISOString(), active_ms: 0, max_depth: 0, saved: false, shared: false });
@@ -123,6 +126,16 @@ export default function Reader() {
     setAway(!onArticle.current);
   }
 
+  async function onLoadError(description: string) {
+    const html = offlineHtml === null ? await keptPage(articleId) : null;
+    if (html) {
+      articleUrl.current = null; // the kept copy is the article's page now
+      setOfflineHtml(html);
+    } else {
+      setFailed(`The page did not load (${description}). Try Safari.`);
+    }
+  }
+
   async function toggleSave() {
     const next = !saved;
     setSavedState(next);
@@ -163,6 +176,12 @@ export default function Reader() {
         </View>
       </View>
 
+      {offlineHtml ? (
+        <View style={[styles.away, { backgroundColor: colors.accentTint }]}>
+          <Txt variant="summary" style={styles.fill}>Offline copy, kept on this phone. Images may be missing.</Txt>
+        </View>
+      ) : null}
+
       {away ? (
         <View style={[styles.away, { backgroundColor: colors.accentTint }]}>
           <Txt variant="summary" style={styles.fill}>Away from the article: time and progress are paused.</Txt>
@@ -176,7 +195,7 @@ export default function Reader() {
         <WebView
           ref={web}
           style={styles.fill}
-          source={{ uri: item.url }}
+          source={offlineHtml ? { html: offlineHtml, baseUrl: item.url } : { uri: item.url }}
           originWhitelist={["https://*"]}
           injectedJavaScript={TRACK}
           onMessage={onMessage}
@@ -185,7 +204,7 @@ export default function Reader() {
           webviewDebuggingEnabled={__DEV__}
           startInLoadingState
           renderLoading={() => <ActivityIndicator style={styles.loading} color={colors.muted} />}
-          onError={(e) => setFailed(`The page did not load (${e.nativeEvent.description}). Try Safari.`)}
+          onError={(e) => onLoadError(e.nativeEvent.description)}
         />
       ) : (
         <ActivityIndicator style={styles.loading} color={colors.muted} />

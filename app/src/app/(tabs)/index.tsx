@@ -1,6 +1,8 @@
 // Today: the day's 10 cards, the header ("Updated 05:31 · leans toward databases, space"), the streak, and Clear.
 // A card counts as seen once at least half of it has been on screen for 1 s (an impression). Long-press shows
 // "Why this?". Clear hides the cards not opened or saved, with Undo for 5 s; no replacements come until tomorrow.
+// Each load is kept on the phone with a copy of each page (lib/offline.ts); offline, the kept cards show instead. The
+// first time, a card offers the daily reminder (lib/notify.ts).
 import { router, useFocusEffect } from "expo-router";
 import { useCallback, useRef, useState } from "react";
 import { Alert, FlatList, RefreshControl, StyleSheet, View } from "react-native";
@@ -11,9 +13,11 @@ import { Button } from "@/components/Button";
 import { Sheet } from "@/components/Sheet";
 import { Toast } from "@/components/Toast";
 import { Txt } from "@/components/Txt";
-import { clearDay, type Item, loadToday, setSaved, type Today, undoClear } from "@/lib/data";
+import { clearDay, type Item, loadNotifyAt, loadToday, setSaved, type Today, undoClear } from "@/lib/data";
 import { newId, record } from "@/lib/events";
 import { openArticle } from "@/lib/nav";
+import { reminderOff, reminderState, remindAt } from "@/lib/notify";
+import { keepPages, keepToday, keptToday } from "@/lib/offline";
 import { streakLine } from "@/lib/streak";
 import { useTheme } from "@/theme/ThemeProvider";
 import { SPACE } from "@/theme/type";
@@ -33,6 +37,8 @@ export default function TodayScreen() {
   const insets = useSafeAreaInsets();
   const [today, setToday] = useState<Today | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [offlineSince, setOfflineSince] = useState<string | null>(null);
+  const [askReminder, setAskReminder] = useState<string | null>(null); // the time to offer, until answered
   const [refreshing, setRefreshing] = useState(false);
   const [why, setWhy] = useState<Item | null>(null);
   const [toast, setToast] = useState<{ message: string; undo?: () => void } | null>(null);
@@ -41,12 +47,32 @@ export default function TodayScreen() {
 
   const load = useCallback(async () => {
     try {
-      setToday(await loadToday());
+      const fresh = await loadToday();
+      setToday(fresh);
       setError(null);
+      setOfflineSince(null);
+      keepToday(fresh);
+      keepPages(fresh.cards.filter((c) => !fresh.hidden.has(c.id)));
+      if ((await reminderState()) === "unasked") setAskReminder(await loadNotifyAt());
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not load today's cards.");
+      const kept = await keptToday();
+      if (kept) {
+        setToday(kept.today);
+        setOfflineSince(kept.keptAt);
+        setError(null);
+      } else {
+        setError(e instanceof Error ? e.message : "Could not load today's cards.");
+      }
     }
   }, []);
+
+  async function answerReminder(yes: boolean) {
+    const time = askReminder;
+    setAskReminder(null);
+    if (!yes || !time) return reminderOff();
+    const ok = await remindAt(time);
+    setToast({ message: ok ? `Reminder set for ${time} each day. Change it in Settings.` : "Notifications are off for Memex. Turn them on in the iPhone's Settings → Notifications." });
+  }
 
   useFocusEffect(useCallback(() => {
     load();
@@ -132,6 +158,20 @@ export default function TodayScreen() {
             </View>
             {today ? <Txt variant="label" color="accent">{streakLine(today.days)}</Txt> : null}
             {error ? <Txt color="risk">{error} Pull down to try again.</Txt> : null}
+            {offlineSince ? (
+              <Txt variant="summary" color="muted">
+                Offline: showing the cards kept at {time(offlineSince)}. Kept pages open without a connection.
+              </Txt>
+            ) : null}
+            {askReminder ? (
+              <View style={[styles.ask, { backgroundColor: colors.accentTint }]}>
+                <Txt>Get a reminder each day at {askReminder}, when the day's cards are ready?</Txt>
+                <View style={styles.askRow}>
+                  <Button title="Remind me" onPress={() => answerReminder(true)} />
+                  <Button kind="plain" title="Not now" onPress={() => answerReminder(false)} />
+                </View>
+              </View>
+            ) : null}
           </View>
         }
         ItemSeparatorComponent={() => <View style={{ height: SPACE.m }} />}
@@ -176,4 +216,6 @@ const styles = StyleSheet.create({
   headerRow: { flexDirection: "row", alignItems: "flex-end", gap: SPACE.m },
   end: { borderTopWidth: StyleSheet.hairlineWidth, paddingVertical: SPACE.xl, marginTop: SPACE.l },
   center: { textAlign: "center" },
+  ask: { borderRadius: 14, padding: SPACE.l, gap: SPACE.m },
+  askRow: { flexDirection: "row", gap: SPACE.m, alignItems: "center" },
 });

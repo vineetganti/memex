@@ -4,7 +4,7 @@
 import type { ExpoConfig } from "expo/config";
 
 // Xcode's free Personal Team needs a bundle id no one else uses: set IOS_BUNDLE_ID in .env (com.<you>.memex).
-const bundleId = process.env.IOS_BUNDLE_ID ?? "com.vineetganti.memex";
+const bundleId = process.env.IOS_BUNDLE_ID?.trim() || "com.vineetganti.memex"; // an empty value counts as unset
 
 const config: ExpoConfig = {
   name: "Memex",
@@ -44,6 +44,10 @@ const config: ExpoConfig = {
       },
     ],
     "expo-system-ui",
+    // Removes the push entitlement expo-notifications adds. Listed before it on purpose: entitlement mods run in reverse
+    // order, so this one runs after expo-notifications' (checked with `npx expo config --type introspect`).
+    "./plugins/withoutPushEntitlement.js",
+    ["expo-notifications", { enableBackgroundRemoteNotifications: false }], // local notifications only (src/lib/notify.ts)
   ],
   experiments: {
     typedRoutes: true,

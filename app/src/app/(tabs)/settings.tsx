@@ -1,5 +1,5 @@
-// Settings: the theme, what Memex has learned (in words), how the streak counts, Reset and Restore, Delete my data and
-// Sign out. Reset, Restore and Delete call the database functions in supabase/migrations/, which act only on the
+// Settings: the theme, the daily reminder, what Memex has learned (in words), how the streak counts, Reset and Restore,
+// Delete my data and Sign out. Reset, Restore and Delete call the database functions in supabase/migrations/, which act only on the
 // signed-in reader; each asks first.
 import { router, useFocusEffect } from "expo-router";
 import { useCallback, useState } from "react";
@@ -7,8 +7,10 @@ import { Alert, ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Button } from "@/components/Button";
+import { Chips } from "@/components/Chips";
 import { Txt } from "@/components/Txt";
-import { deleteMyData, type Learned, loadLearned, resetTaste, restoreTaste } from "@/lib/data";
+import { deleteMyData, type Learned, loadLearned, loadNotifyAt, resetTaste, restoreTaste, setNotifyAt } from "@/lib/data";
+import { reminderOff, reminderState, remindAt, TIMES } from "@/lib/notify";
 import { useSession } from "@/lib/session";
 import { supabase } from "@/lib/supabase";
 import { useTheme } from "@/theme/ThemeProvider";
@@ -39,6 +41,7 @@ export default function SettingsScreen() {
   const insets = useSafeAreaInsets();
   const session = useSession();
   const [learned, setLearned] = useState<Learned | null>(null);
+  const [reminder, setReminder] = useState<string | null>(null); // "HH:MM" or "off"
 
   const load = useCallback(async () => {
     try {
@@ -46,7 +49,32 @@ export default function SettingsScreen() {
     } catch {
       setLearned(null);
     }
+    try {
+      const [time, state] = await Promise.all([loadNotifyAt(), reminderState()]);
+      setReminder(state === "on" ? time : "off");
+    } catch {
+      setReminder(null);
+    }
   }, []);
+
+  async function chooseReminder(value: string) {
+    const before = reminder;
+    setReminder(value);
+    try {
+      if (value === "off") return await reminderOff();
+      await setNotifyAt(value);
+      if (!(await remindAt(value))) {
+        setReminder("off");
+        Alert.alert("Notifications are off", "Turn them on for Memex in the iPhone's Settings → Notifications, then choose a time again.");
+      }
+    } catch (e) {
+      setReminder(before);
+      Alert.alert("Could not change the reminder", e instanceof Error ? e.message : undefined);
+    }
+  }
+
+  const reminderOptions = [...new Set([...TIMES, ...(reminder && reminder !== "off" ? [reminder] : [])])].sort()
+    .map((t) => ({ value: t, label: t }));
 
   useFocusEffect(useCallback(() => {
     load();
@@ -113,6 +141,14 @@ export default function SettingsScreen() {
       <Section title="Look">
         <Txt>{SCHEMES[scheme].label} · {mode === "system" ? "follows the phone" : mode}</Txt>
         <Button kind="plain" title="Change the theme" onPress={() => router.push("/theme")} />
+      </Section>
+
+      <Section title="Daily reminder">
+        <Txt variant="summary" color="muted">A notification when the day's cards are ready (they arrive at about 05:30).</Txt>
+        {reminder ? (
+          <Chips label="Reminder time" value={reminder} onChange={chooseReminder}
+            options={[...reminderOptions, { value: "off", label: "Off" }]} />
+        ) : <Txt color="muted">…</Txt>}
       </Section>
 
       <Section title="What Memex learned">

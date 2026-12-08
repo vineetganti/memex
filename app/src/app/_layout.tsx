@@ -10,7 +10,9 @@ import { useCallback, useEffect, useState } from "react";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import { loadTheme, saveTheme, type ThemePref } from "@/lib/prefs";
+import { loadNotifyAt } from "@/lib/data";
 import { startSending } from "@/lib/events";
+import { restoreReminder } from "@/lib/notify";
 import { SessionProvider, useSession } from "@/lib/session";
 import { type Mode, ThemeProvider, useTheme } from "@/theme/ThemeProvider";
 import type { SchemeName } from "@/theme/schemes";
@@ -52,7 +54,9 @@ function Screens() {
   const { colors, dark } = useTheme();
   const session = useSession();
   useEffect(() => {
-    if (session) startSending(); // the reading queue (lib/events.ts) sends only when signed in
+    if (!session) return;
+    startSending(); // the reading queue (lib/events.ts) sends only when signed in
+    loadNotifyAt().then(restoreReminder).catch(() => {}); // offline: the reminder already scheduled stays
   }, [session]);
   useEffect(() => {
     SystemUI.setBackgroundColorAsync(colors.paper); // behind the screens, seen during transitions
